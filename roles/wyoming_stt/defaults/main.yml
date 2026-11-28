@@ -1,0 +1,26 @@
+---
+# Wyoming ONNX ASR (Parakeet TDT) for Home Assistant Assist.
+#
+# WARNING: wyoming_stt_image is UNPINNED. `:latest` can move at any time and
+# silently change the recognizer. For production, pin by digest, e.g.
+#   ghcr.io/tboby/wyoming-onnx-asr@sha256:5c1b759f878e4e3aeaa3848b72412170cc78fc697cbc7ada2c41833f18731215
+# Verify a digest on the host with:
+#   docker inspect --format '{{ index .RepoDigests 0 }}' ghcr.io/tboby/wyoming-onnx-asr:latest
+wyoming_stt_image: "ghcr.io/tboby/wyoming-onnx-asr:latest"
+
+wyoming_stt_container_name: wyoming-onnx-asr
+wyoming_stt_port: 10300
+
+# Host directory containing the Parakeet weights; mounted at /data.
+# Keep this directory in the disaster-recovery backup: the image does not
+# contain the weights.
+wyoming_stt_data_dir: "{{ ha_voice_parak_dir | default('/home/dlopriore/parak') }}"
+wyoming_stt_model: nemo-parakeet-tdt-0.6b-v2
+
+# Reference compose file rendered for manual/docker-compose use.
+wyoming_stt_compose_dir: /opt/ha-voice-wyoming-stt
+
+wyoming_stt_docker_packages:
+  - docker.io
+  - python3-docker
+  - python3-requests

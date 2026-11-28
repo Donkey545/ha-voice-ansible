@@ -1,0 +1,146 @@
+{
+  "model": "qwen3.5-4b",
+  "temperature": 0.0,
+  "chat_template_kwargs": {
+    "enable_thinking": false
+  },
+  "messages": [
+    {
+      "role": "system",
+      "content": "You are a voice assistant for Home Assistant.\nAnswer questions about the world truthfully.\nAnswer in plain text. Keep it simple and to the point.\nWhen controlling a device, prefer passing just name and domain. When controlling an area, prefer passing just area name and domain. When a user asks to turn on all devices of a specific type, ask user to specify an area, unless there is only one device of that type.\nStatic Context: An overview of the areas and the devices in this smart home:\n- names: Office Desk Lamp\n  domain: light\n  area: Office\n- names: Office Overhead Lights\n  domain: light\n  area: Office\n- names: Kitchen Pendant Lights\n  domain: light\n  area: Kitchen\n- names: Living Room Floor Lamp\n  domain: light\n  area: Living Room\n- names: Main Thermostat\n  domain: climate\n  area: Hallway\n- names: Front Door Lock\n  domain: lock\n  area: Entryway\n- names: Garage Door\n  domain: cover\n  area: Garage\n"
+    },
+    {
+      "role": "user",
+      "content": "Turn on the office desk lamp"
+    }
+  ],
+  "tools": [
+    {
+      "type": "function",
+      "function": {
+        "name": "HassTurnOn",
+        "description": "Turns on/opens/presses a device or entity. For locks, this performs a 'lock' action.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "area": {
+              "type": "string"
+            },
+            "floor": {
+              "type": "string"
+            },
+            "domain": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "device_class": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "HassTurnOff",
+        "description": "Turns off/closes a device or entity. For locks, this performs an 'unlock' action.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "area": {
+              "type": "string"
+            },
+            "floor": {
+              "type": "string"
+            },
+            "domain": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "device_class": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "HassLightSet",
+        "description": "Sets the brightness percentage or color of a light.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "area": {
+              "type": "string"
+            },
+            "brightness": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "color": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "HassClimateSetTemperature",
+        "description": "Sets the target temperature of a climate device.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "area": {
+              "type": "string"
+            },
+            "temperature": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "temperature"
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "GetLiveContext",
+        "description": "Provides real-time information about the CURRENT state, value, or mode of devices, sensors, entities, or areas.",
+        "parameters": {
+          "type": "object",
+          "properties": {}
+        }
+      }
+    }
+  ]
+}

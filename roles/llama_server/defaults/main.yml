@@ -1,0 +1,43 @@
+---
+# llama.cpp Home Assistant inference server (Ryzen 5 PRO 5650GE / Vega 7).
+
+llama_repo: https://github.com/ggml-org/llama.cpp.git
+# Pinned upstream commit. This is a short SHA, so the clone must NOT be
+# shallow: ansible.builtin.git needs the full object graph to check it out.
+llama_commit: 9c003a9
+llama_src_dir: /opt/llama.cpp
+llama_build_dir: /opt/llama.cpp/build-vk
+llama_models_dir: /opt/models
+llama_model_file: Qwen3.5-2B-Q4_K_M.gguf
+llama_user: llama
+llama_group: llama
+llama_render_group: render
+llama_host: 0.0.0.0
+llama_port: 8080
+llama_ctx_size: 16384
+llama_parallel: 1
+llama_threads: 6
+llama_ngl: 99
+llama_cache_dir: /var/cache/llama
+llama_alias: home-assistant
+llama_arch_flags: "-march=znver3"
+
+# Number of build jobs. The APU has 6 physical Zen 3 cores.
+llama_build_jobs: "{{ ansible_processor_vcpus | default(6) }}"
+
+llama_packages:
+  - build-essential
+  - cmake
+  - ninja-build
+  - git
+  - glslc
+  - glslang-tools
+  - libvulkan-dev
+  - libcurl4-openssl-dev
+  - pkg-config
+
+# systemd unit path and health check.
+llama_unit_path: /etc/systemd/system/llama-server.service
+llama_service_name: llama-server
+llama_health_retries: 60
+llama_health_delay: 2

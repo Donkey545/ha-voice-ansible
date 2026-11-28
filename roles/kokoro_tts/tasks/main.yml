@@ -1,0 +1,101 @@
+---
+# Kokoro TTS as a Wyoming server, with the per-process model-cache patch.
+#
+# The patch itself is maintained in the ha-voice-kokoro repository; the
+# canonical diff is patch/0001-cache-model-per-process.patch and the patched
+# handler it produces is files/handler.py here.
+
+- name: Install Docker and its Ansible Python bindings
+  ansible.builtin.apt:
+    name: "{{ kokoro_docker_packages }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Ensure the Docker service is enabled and running
+  ansible.builtin.systemd_service:
+    name: docker
+    enabled: true
+    state: started
+
+- name: Ensure the Kokoro model directory exists
+  ansible.builtin.file:
+    path: "{{ kokoro_models_dir }}"
+    state: directory
+    owner: "{{ ha_voice_user | default(ansible_user) }}"
+    group: "{{ ha_voice_user | default(ansible_user) }}"
+    mode: "0755"
+
+- name: Create the patched-image build directory
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "{{ kokoro_build_dir }}"
+    - "{{ kokoro_build_dir }}/handler"
+
+- name: Install the patched Wyoming handler into the build context
+  ansible.builtin.copy:
+    src: handler.py
+    dest: "{{ kokoro_build_dir }}/handler/handler.py"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Install the Dockerfile (ARG KOKORO_REF precedes the first FROM)
+  ansible.builtin.copy:
+    src: Dockerfile
+    dest: "{{ kokoro_build_dir }}/Dockerfile"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Pull the upstream Kokoro TTS image
+  community.docker.docker_image:
+    name: "{{ kokoro_image_ref }}"
+    source: pull
+    state: present
+
+- name: Build the patched Kokoro TTS image
+  community.docker.docker_image:
+    name: "{{ kokoro_image_warm }}"
+    source: build
+    force_source: "{{ kokoro_rebuild_image | bool }}"
+    build:
+      path: "{{ kokoro_build_dir }}"
+      args:
+        KOKORO_REF: "{{ kokoro_image_ref.split(':') | last }}"
+    state: present
+
+- name: Run the patched Kokoro TTS container
+  community.docker.docker_container:
+    name: "{{ kokoro_container_name }}"
+    image: "{{ kokoro_image_warm }}"
+    state: started
+    detach: true
+    restart_policy: unless-stopped
+    published_ports:
+      - "{{ kokoro_host_port }}:{{ kokoro_container_port }}"
+    volumes:
+      - "{{ kokoro_models_dir }}:/models"
+    command:
+      - /usr/local/bin/wyoming-kokoro-torch
+      - --debug
+      - --streaming
+      - --uri
+      - "tcp://0.0.0.0:{{ kokoro_container_port }}"
+      - --voice
+      - "{{ kokoro_voice }}"
+      - --data-dir
+      - /models
+
+- name: Wait for the Kokoro Wyoming port to accept connections
+  ansible.builtin.wait_for:
+    host: 127.0.0.1
+    port: "{{ kokoro_host_port }}"
+    delay: 2
+    timeout: 120
+    state: started

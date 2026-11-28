@@ -1,0 +1,75 @@
+---
+# Wyoming ONNX ASR / NVIDIA Parakeet TDT 0.6B v2 (fp32, CPU).
+#
+# This service has no patch: it captures the deployment exactly as it runs.
+# Runner-up engines and the numbers behind Parakeet live in
+# docs/MEASUREMENTS.md of the ha-voice-wyoming-stt repository.
+
+- name: Install Docker and its Ansible Python bindings
+  ansible.builtin.apt:
+    name: "{{ wyoming_stt_docker_packages }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Ensure the Docker service is enabled and running
+  ansible.builtin.systemd_service:
+    name: docker
+    enabled: true
+    state: started
+
+- name: Ensure the model cache directory exists
+  ansible.builtin.file:
+    path: "{{ wyoming_stt_data_dir }}"
+    state: directory
+    owner: "{{ ha_voice_user | default(ansible_user) }}"
+    group: "{{ ha_voice_user | default(ansible_user) }}"
+    mode: "0755"
+
+- name: Pull the Wyoming ONNX ASR image
+  community.docker.docker_image:
+    name: "{{ wyoming_stt_image }}"
+    source: pull
+    state: present
+
+- name: Run the Wyoming ONNX ASR container
+  community.docker.docker_container:
+    name: "{{ wyoming_stt_container_name }}"
+    image: "{{ wyoming_stt_image }}"
+    state: started
+    detach: true
+    restart_policy: unless-stopped
+    published_ports:
+      - "{{ wyoming_stt_port }}:{{ wyoming_stt_port }}"
+    volumes:
+      - "{{ wyoming_stt_data_dir }}:/data"
+    command:
+      - --uri
+      - "tcp://*:{{ wyoming_stt_port }}"
+      - --model-en
+      - "{{ wyoming_stt_model }}"
+
+- name: Wait for the Wyoming ASR port to accept connections
+  ansible.builtin.wait_for:
+    host: 127.0.0.1
+    port: "{{ wyoming_stt_port }}"
+    delay: 2
+    timeout: 120
+    state: started
+
+# Kept for operators who prefer compose; the container above is authoritative.
+- name: Create the reference compose directory
+  ansible.builtin.file:
+    path: "{{ wyoming_stt_compose_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Render the reference compose.yaml
+  ansible.builtin.template:
+    src: compose.yaml.j2
+    dest: "{{ wyoming_stt_compose_dir }}/compose.yaml"
+    owner: root
+    group: root
+    mode: "0644"

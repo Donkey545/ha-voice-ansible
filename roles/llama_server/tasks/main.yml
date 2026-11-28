@@ -1,0 +1,197 @@
+---
+# Build and run llama.cpp for the Home Assistant Assist voice pipeline.
+#
+# Strategy (see docs/TUNING.md in ha-voice-llama-server): CPU kernels compiled
+# for znver3, Vulkan backend on the Vega 7 iGPU, no CUDA and no ROCm/HIP.
+# gfx90c has no matrix cores; full HIP is a dead end for llama.cpp on this APU.
+
+- name: Install llama.cpp build prerequisites
+  ansible.builtin.apt:
+    name: "{{ llama_packages }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Ensure the llama system group exists
+  ansible.builtin.group:
+    name: "{{ llama_group }}"
+    system: true
+    state: present
+
+- name: Ensure the llama system user exists and can reach the GPU
+  ansible.builtin.user:
+    name: "{{ llama_user }}"
+    group: "{{ llama_group }}"
+    groups: "{{ llama_render_group }}"
+    append: true
+    system: true
+    create_home: false
+    shell: /usr/sbin/nologin
+    state: present
+
+# No `depth` here on purpose: ansible.builtin.git must fetch the full object
+# graph to check out an arbitrary pinned SHA (depth=1 only works for branch
+# tips and fails for 9c003a9).
+- name: Clone llama.cpp at the pinned commit
+  ansible.builtin.git:
+    repo: "{{ llama_repo }}"
+    dest: "{{ llama_src_dir }}"
+    version: "{{ llama_commit }}"
+    update: true
+  register: llama_git
+
+- name: Configure the Vulkan + znver3 build
+  ansible.builtin.command:
+    argv:
+      - cmake
+      - -S
+      - "{{ llama_src_dir }}"
+      - -B
+      - "{{ llama_build_dir }}"
+      - -G
+      - Ninja
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DGGML_NATIVE=OFF
+      - -DGGML_VULKAN=ON
+      - "-DCMAKE_C_FLAGS={{ llama_arch_flags }}"
+      - "-DCMAKE_CXX_FLAGS={{ llama_arch_flags }}"
+      - -DLLAMA_CURL=OFF
+      - -DLLAMA_BUILD_TESTS=OFF
+      - -DLLAMA_BUILD_EXAMPLES=ON
+    creates: "{{ llama_build_dir }}/build.ninja"
+  register: llama_configure
+
+- name: Build llama-bench, llama-server and llama-cli
+  ansible.builtin.command:
+    argv:
+      - cmake
+      - --build
+      - "{{ llama_build_dir }}"
+      - -j
+      - "{{ llama_build_jobs }}"
+      - --target
+      - llama-bench
+      - llama-server
+      - llama-cli
+    creates: "{{ llama_build_dir }}/bin/llama-server"
+
+# ---------------------------------------------------------------------------
+# Post-build assertions: fail loudly instead of serving from a wrong binary.
+# ---------------------------------------------------------------------------
+
+- name: Look for -march=znver3 in build.ninja
+  ansible.builtin.command:
+    argv:
+      - grep
+      - -q
+      - -F
+      - --
+      - "-march=znver3"
+      - "{{ llama_build_dir }}/build.ninja"
+  register: llama_znver3_check
+  changed_when: false
+  failed_when: false
+
+- name: Fail if the CPU kernels were not built for Zen 3
+  ansible.builtin.assert:
+    that:
+      - llama_znver3_check.rc == 0
+    fail_msg: >-
+      {{ llama_build_dir }}/build.ninja does not contain -march=znver3.
+      The build was configured without {{ llama_arch_flags }}; delete
+      {{ llama_build_dir }} and re-run the role so CMake regenerates it.
+
+- name: Inspect llama-server shared-library dependencies
+  ansible.builtin.command:
+    argv:
+      - ldd
+      - "{{ llama_build_dir }}/bin/llama-server"
+  register: llama_ldd
+  changed_when: false
+  failed_when: false
+
+- name: Fail if llama-server is not linked against libvulkan
+  ansible.builtin.assert:
+    that:
+      - llama_ldd.rc == 0
+      - "'libvulkan' in (llama_ldd.stdout | lower)"
+    fail_msg: >-
+      {{ llama_build_dir }}/bin/llama-server is not linked against libvulkan
+      (or cannot be executed). The Vulkan backend is missing; re-run the
+      configure and build steps with -DGGML_VULKAN=ON.
+
+# ---------------------------------------------------------------------------
+# Model: deliberately NOT downloaded. The GGUF must be placed by hand.
+# ---------------------------------------------------------------------------
+
+- name: Ensure the model directory exists
+  ansible.builtin.file:
+    path: "{{ llama_models_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Check that the GGUF model has been placed manually
+  ansible.builtin.stat:
+    path: "{{ llama_models_dir }}/{{ llama_model_file }}"
+  register: llama_model_stat
+
+- name: Require the GGUF model before deploying the service
+  ansible.builtin.assert:
+    that:
+      - llama_model_stat.stat.exists
+      - llama_model_stat.stat.size | int > 0
+    fail_msg: >-
+      Missing or empty model: {{ llama_models_dir }}/{{ llama_model_file }}.
+      This role intentionally does not download GGUF weights. Copy the file to
+      that path (for example: scp {{ llama_model_file }}
+      {{ ansible_user | default('user') }}@{{ inventory_hostname }}:/tmp/ then
+      sudo install -m 0644 /tmp/{{ llama_model_file }}
+      {{ llama_models_dir }}/{{ llama_model_file }}), then re-run with
+      --tags llama. A zero-size file usually means an interrupted copy.
+
+# ---------------------------------------------------------------------------
+# Service
+# ---------------------------------------------------------------------------
+
+- name: Install the llama-server systemd unit
+  ansible.builtin.template:
+    src: llama-server.service.j2
+    dest: "{{ llama_unit_path }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify:
+    - Reload systemd daemon
+    - Restart llama-server
+
+- name: Enable and start llama-server
+  ansible.builtin.systemd_service:
+    name: "{{ llama_service_name }}"
+    enabled: true
+    state: started
+    daemon_reload: true
+
+- name: Wait for llama-server to answer /health
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ llama_port }}/health"
+    status_code: 200
+    timeout: 10
+  register: llama_health
+  until: llama_health.status | default(0) == 200
+  retries: "{{ llama_health_retries }}"
+  delay: "{{ llama_health_delay }}"
+  changed_when: false
+  failed_when: false
+
+- name: Fail with the service log when llama-server never becomes healthy
+  ansible.builtin.assert:
+    that:
+      - llama_health.status | default(0) == 200
+    fail_msg: >-
+      llama-server did not return HTTP 200 from
+      http://127.0.0.1:{{ llama_port }}/health after
+      {{ llama_health_retries }} attempts. Inspect it with
+      `systemctl status {{ llama_service_name }}` and
+      `journalctl -u {{ llama_service_name }} -n 100 --no-pager`.

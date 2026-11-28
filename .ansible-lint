@@ -1,0 +1,6 @@
+---
+# The public role variables keep the short prefixes documented in the README
+# (llama_*, kokoro_*, wyoming_*, rocm_*). They deliberately do not repeat the
+# full role name, so the purely stylistic var-naming rule is disabled.
+skip_list:
+  - var-naming

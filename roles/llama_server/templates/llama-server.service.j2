@@ -1,0 +1,36 @@
+[Unit]
+Description=llama.cpp Home Assistant Inference Server (Ryzen 5 PRO 5650GE)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User={{ llama_user }}
+Group={{ llama_group }}
+SupplementaryGroups={{ llama_render_group }}
+WorkingDirectory={{ llama_src_dir }}
+Environment=GGML_VK_VISIBLE_DEVICES=0
+CacheDirectory=llama
+Environment=HOME={{ llama_cache_dir }}
+Environment=MESA_SHADER_CACHE_DIR={{ llama_cache_dir }}
+ExecStart={{ llama_build_dir }}/bin/llama-server \
+  -m {{ llama_models_dir }}/{{ llama_model_file }} \
+  --alias {{ llama_alias }} \
+  --host {{ llama_host }} --port {{ llama_port }} \
+  --ctx-size {{ llama_ctx_size }} --parallel {{ llama_parallel }} \
+  -fa on -ctk q8_0 -ctv q8_0 \
+  --jinja --metrics --reasoning off \
+  -t {{ llama_threads }} -ngl {{ llama_ngl }}
+Restart=on-failure
+RestartSec=3
+LimitNOFILE=65536
+
+# Hardening: read-only server, nothing to write
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+# Do NOT add PrivateDevices=yes — it would hide /dev/dri and /dev/kfd
+
+[Install]
+WantedBy=multi-user.target

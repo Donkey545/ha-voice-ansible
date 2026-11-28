@@ -1,0 +1,233 @@
+---
+# gfx90c ROCm enablement. OPT-IN: every task is gated on rocm_enable.
+#
+# The fix is: amdgpu.noretry=1 + a native gfx90c TheRock userspace + NO
+# HSA_OVERRIDE_GFX_VERSION. The override can return silently wrong results and
+# is never set here.
+#
+# This role never reboots. See handlers/main.yml for the REBOOT REQUIRED banner.
+
+- name: Stat the amdgpu noretry module parameter
+  ansible.builtin.stat:
+    path: /sys/module/amdgpu/parameters/noretry
+  register: rocm_noretry_stat
+  when: rocm_enable | bool
+
+- name: Read the amdgpu noretry module parameter
+  ansible.builtin.slurp:
+    src: /sys/module/amdgpu/parameters/noretry
+  register: rocm_noretry_raw
+  when:
+    - rocm_enable | bool
+    - rocm_noretry_stat.stat.exists
+
+- name: Record the currently effective amdgpu.noretry value
+  ansible.builtin.set_fact:
+    rocm_noretry_current: >-
+      {{ (rocm_noretry_raw.content | b64decode | trim)
+         if rocm_noretry_stat.stat.exists else 'missing' }}
+  when: rocm_enable | bool
+
+- name: Enable amdgpu.noretry in the kernel command line
+  when:
+    - rocm_enable | bool
+    - rocm_noretry_current != rocm_noretry | string
+  block:
+    - name: Back up /etc/default/grub before editing (never overwrite an old backup)
+      ansible.builtin.copy:
+        src: "{{ rocm_grub_file }}"
+        dest: "{{ rocm_grub_backup }}"
+        remote_src: true
+        force: false
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Read the current GRUB default command line
+      ansible.builtin.slurp:
+        src: "{{ rocm_grub_file }}"
+      register: rocm_grub_raw
+
+    - name: Decode the GRUB defaults
+      ansible.builtin.set_fact:
+        rocm_grub_text: "{{ rocm_grub_raw.content | b64decode }}"
+
+    - name: Fail if GRUB_CMDLINE_LINUX_DEFAULT is missing
+      ansible.builtin.assert:
+        that:
+          - rocm_grub_text is search('^GRUB_CMDLINE_LINUX_DEFAULT=', multiline=True)
+        fail_msg: >-
+          {{ rocm_grub_file }} has no GRUB_CMDLINE_LINUX_DEFAULT line.
+          Refusing to guess where to insert amdgpu.noretry={{ rocm_noretry }}.
+
+    - name: Correct an existing amdgpu.noretry value
+      ansible.builtin.replace:
+        path: "{{ rocm_grub_file }}"
+        regexp: 'amdgpu\.noretry=[0-9]+'
+        replace: "amdgpu.noretry={{ rocm_noretry }}"
+      when: rocm_grub_text is search('amdgpu\.noretry=')
+      notify:
+        - Update GRUB configuration
+        - Announce that a reboot is required
+
+    - name: Insert amdgpu.noretry into an empty GRUB command line
+      ansible.builtin.replace:
+        path: "{{ rocm_grub_file }}"
+        regexp: '^(GRUB_CMDLINE_LINUX_DEFAULT=")(")$'
+        replace: '\1amdgpu.noretry={{ rocm_noretry }}\2'
+      when:
+        - rocm_grub_text is not search('amdgpu\.noretry=')
+        - rocm_grub_text is search('^GRUB_CMDLINE_LINUX_DEFAULT=""$', multiline=True)
+      notify:
+        - Update GRUB configuration
+        - Announce that a reboot is required
+
+    - name: Insert amdgpu.noretry into a non-empty GRUB command line
+      ansible.builtin.replace:
+        path: "{{ rocm_grub_file }}"
+        regexp: '^(GRUB_CMDLINE_LINUX_DEFAULT=")([^"]+)(")$'
+        replace: '\1\2 amdgpu.noretry={{ rocm_noretry }}\3'
+      when:
+        - rocm_grub_text is not search('amdgpu\.noretry=')
+        - rocm_grub_text is not search('^GRUB_CMDLINE_LINUX_DEFAULT=""$', multiline=True)
+      notify:
+        - Update GRUB configuration
+        - Announce that a reboot is required
+
+- name: Warn while the GRUB change is still waiting for a reboot
+  ansible.builtin.debug:
+    msg:
+      - "=============================================================="
+      - " amdgpu.noretry is configured but NOT active yet."
+      - " current: {{ rocm_noretry_current }}  desired: {{ rocm_noretry }}"
+      - " Reboot is required. This role never reboots automatically."
+      - "=============================================================="
+  when:
+    - rocm_enable | bool
+    - rocm_noretry_current != rocm_noretry | string
+
+# ---------------------------------------------------------------------------
+# Optional native gfx90c userspace (TheRock nightly tarball)
+# ---------------------------------------------------------------------------
+
+- name: Ensure the TheRock download directory exists
+  ansible.builtin.file:
+    path: "{{ rocm_dl_dir }}"
+    state: directory
+    owner: "{{ ha_voice_user | default(ansible_user) }}"
+    group: "{{ ha_voice_user | default(ansible_user) }}"
+    mode: "0755"
+  when:
+    - rocm_enable | bool
+    - rocm_install_therock | bool
+
+- name: Download the TheRock gfx90c tarball
+  ansible.builtin.get_url:
+    url: "{{ rocm_therock_url }}"
+    dest: "{{ rocm_dl_dir }}/{{ rocm_therock_url | basename }}"
+    mode: "0644"
+    timeout: 600
+  when:
+    - rocm_enable | bool
+    - rocm_install_therock | bool
+
+- name: Extract the TheRock gfx90c userspace
+  ansible.builtin.unarchive:
+    src: "{{ rocm_dl_dir }}/{{ rocm_therock_url | basename }}"
+    dest: "{{ rocm_dest }}"
+    remote_src: true
+    creates: "{{ rocm_dest }}/lib"
+    extra_opts:
+      - --strip-components=1
+  when:
+    - rocm_enable | bool
+    - rocm_install_therock | bool
+
+# ---------------------------------------------------------------------------
+# Verification: report, never fail, when the reboot has not happened yet.
+# ---------------------------------------------------------------------------
+
+- name: Look for a rocminfo binary in the TheRock install
+  ansible.builtin.stat:
+    path: "{{ rocm_dest }}/bin/rocminfo"
+  register: rocm_rocminfo_stat
+  when: rocm_enable | bool
+
+- name: Choose which rocminfo to run
+  ansible.builtin.set_fact:
+    rocm_rocminfo_bin: >-
+      {{ (rocm_dest ~ '/bin/rocminfo') if rocm_rocminfo_stat.stat.exists
+         else 'rocminfo' }}
+  when: rocm_enable | bool
+
+- name: Enumerate GPU agents with rocminfo
+  ansible.builtin.command:
+    cmd: "{{ rocm_rocminfo_bin }}"
+  environment:
+    ROCM_PATH: "{{ rocm_dest }}"
+    LD_LIBRARY_PATH: "{{ rocm_dest }}/lib:{{ rocm_dest }}/lib64"
+  register: rocm_rocminfo
+  changed_when: false
+  failed_when: false
+  when: rocm_enable | bool
+
+- name: Report that gfx90c was not found (expected before the reboot)
+  ansible.builtin.debug:
+    msg:
+      - "rocminfo did not report {{ rocm_arch }} (rc={{ rocm_rocminfo.rc | default('n/a') }})."
+      - "If a REBOOT REQUIRED banner was printed above, reboot and re-run"
+      - "with --tags rocm before treating this as a failure."
+      - "stderr: {{ rocm_rocminfo.stderr | default('') | trim }}"
+  when:
+    - rocm_enable | bool
+    - rocm_rocminfo.rc | default(1) != 0 or rocm_arch not in (rocm_rocminfo.stdout | default(''))
+
+- name: Report that gfx90c is visible
+  ansible.builtin.debug:
+    msg: "rocminfo reports {{ rocm_arch }}; native ROCm userspace is working."
+  when:
+    - rocm_enable | bool
+    - rocm_rocminfo.rc | default(1) == 0
+    - rocm_arch in (rocm_rocminfo.stdout | default(''))
+
+# ---------------------------------------------------------------------------
+# Stage the upstream helper scripts and tests, preserving their expected
+# layout (scripts/ next to tests/) so verify-gpu.sh finds the sources.
+# ---------------------------------------------------------------------------
+
+- name: Create the helper script directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "{{ rocm_helper_dir }}"
+    - "{{ rocm_helper_dir }}/scripts"
+    - "{{ rocm_helper_dir }}/tests"
+  when: rocm_enable | bool
+
+- name: Install the install-therock and verify-gpu helper scripts
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "{{ rocm_helper_dir }}/scripts/{{ item }}"
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - install-therock.sh
+    - verify-gpu.sh
+  when: rocm_enable | bool
+
+- name: Install the HIP test sources
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "{{ rocm_helper_dir }}/tests/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - hiptest.cpp
+    - gemmcheck.cpp
+  when: rocm_enable | bool

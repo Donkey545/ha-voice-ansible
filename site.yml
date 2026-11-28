@@ -1,0 +1,21 @@
+---
+- name: Provision the Home Assistant voice stack
+  hosts: all
+  become: true
+  gather_facts: true
+
+  roles:
+    - role: llama_server
+      tags: [llama]
+
+    - role: kokoro_tts
+      tags: [kokoro]
+
+    - role: wyoming_stt
+      tags: [stt]
+
+    # Opt-in only: rocm_enable defaults to false. This role never reboots;
+    # it prints a REBOOT REQUIRED banner and leaves the decision to a human.
+    - role: rocm_gfx90c
+      tags: [rocm]
+      when: rocm_enable | bool

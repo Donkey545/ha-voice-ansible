@@ -1,0 +1,15 @@
+---
+galaxy_info:
+  role_name: wyoming_stt
+  author: dlopriore
+  description: >-
+    Wyoming ONNX ASR (NVIDIA Parakeet TDT 0.6B v2) container for Home Assistant
+    Assist.
+  license: MIT
+  min_ansible_version: "2.16"
+  platforms:
+    - name: Ubuntu
+      versions:
+        - noble
+
+dependencies: []

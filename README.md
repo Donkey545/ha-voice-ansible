@@ -1,0 +1,203 @@
+# ha-voice-ansible
+
+Ansible provisioning for the Home Assistant Assist voice stack on a single
+Ubuntu 24.04 host (Ryzen 5 PRO 5650GE + Radeon Vega 7 / `gfx90c`). It captures
+four sibling repositories, which remain the source of truth for the reasoning,
+measurements and patches:
+
+| Role | Source repo | What it provisions |
+|---|---|---|
+| `llama_server` | `ha-voice-llama-server` | llama.cpp built for `znver3` + Vulkan, systemd unit on `:8080` |
+| `kokoro_tts` | `ha-voice-kokoro` | Patched Kokoro TTS Wyoming container on `:10500`, models in `~/models` |
+| `wyoming_stt` | `ha-voice-wyoming-stt` | Parakeet TDT ONNX ASR container on `:10300`, weights in `~/parak` |
+| `rocm_gfx90c` | `ha-voice-rocm-gfx90c` | **Opt-in** `amdgpu.noretry=1` and optional TheRock gfx90c userspace |
+
+The roles are idempotent: every task either converges or reports `ok`.
+
+---
+
+## Prerequisites
+
+On the control machine:
+
+- Ansible core 2.16+ (`ansible-playbook --version`)
+- The `community.docker` collection:
+
+  ```bash
+  ansible-galaxy collection install -r requirements.yml
+  ```
+
+  Without a system install, a user-local venv is enough:
+
+  ```bash
+  python3 -m venv /tmp/ansible-venv
+  /tmp/ansible-venv/bin/pip install ansible-core
+  /tmp/ansible-venv/bin/ansible-galaxy collection install -r requirements.yml
+  ```
+
+On the target host:
+
+- Ubuntu 24.04, SSH access with sudo (`become` is enabled in `site.yml`).
+- `amd64`, 6+ cores recommended; the build uses `-march=znver3`.
+- Network access to GitHub, Docker Hub, GHCR and (optionally) AMD's nightly
+  repository.
+- The GGUF model placed manually at `/opt/models/Qwen3.5-2B-Q4_K_M.gguf`
+  (see below).
+- Model caches for TTS/STT: `~/models` (Kokoro) and `~/parak` (Parakeet) are
+  preserved and used if present.
+
+Copy the inventory and edit the host:
+
+```bash
+cp inventory.example.ini inventory.ini
+$EDITOR inventory.ini
+```
+
+`inventory.ini` is git-ignored.
+
+---
+
+## Run
+
+Everything:
+
+```bash
+ansible-playbook -i inventory.ini site.yml
+```
+
+Check what would run without touching the host:
+
+```bash
+ansible-playbook -i inventory.example.ini site.yml --list-tasks
+ansible-playbook -i inventory.ini site.yml --check --diff   # --check is best-effort
+```
+
+Run one component by tag:
+
+```bash
+ansible-playbook -i inventory.ini site.yml --tags llama
+ansible-playbook -i inventory.ini site.yml --tags kokoro
+ansible-playbook -i inventory.ini site.yml --tags stt
+ansible-playbook -i inventory.ini site.yml --tags rocm   # still requires rocm_enable
+```
+
+The llama role builds from source (several minutes). Re-running it is cheap:
+the clone, CMake configure and build are guarded, so only changes rebuild.
+
+### The GGUF model is a manual step
+
+`llama_server` deliberately **does not download** model weights. Before running
+the `llama` tag:
+
+```bash
+# from your workstation
+scp Qwen3.5-2B-Q4_K_M.gguf dlopriore@usrv:/tmp/
+ssh dlopriore@usrv
+sudo install -m 0644 /tmp/Qwen3.5-2B-Q4_K_M.gguf /opt/models/
+```
+
+The role asserts the file exists and is non-zero, with an actionable failure
+message if it is missing. It also asserts that `build.ninja` contains
+`-march=znver3` and that `llama-server` links `libvulkan`; a CPU-only or
+non-Vulkan build fails the play rather than serving from a wrong binary.
+
+Verify the server:
+
+```bash
+curl -fsS http://127.0.0.1:8080/health
+curl -fsS http://127.0.0.1:8080/v1/models
+```
+
+---
+
+## ROCm (`gfx90c`): opt-in and reboot-gated
+
+**`rocm_enable` defaults to `false`.** The ROCm role does nothing unless it is
+explicitly enabled, for example in `group_vars/all.yml` or with `-e`:
+
+```bash
+ansible-playbook -i inventory.ini site.yml --tags rocm -e rocm_enable=true
+```
+
+Optional TheRock userspace (≈2.1 GiB download, ≈8.7 GiB extracted):
+
+```bash
+ansible-playbook -i inventory.ini site.yml --tags rocm \
+  -e rocm_enable=true -e rocm_install_therock=true
+```
+
+What the role does when enabled:
+
+1. Reads `/sys/module/amdgpu/parameters/noretry`.
+2. If it is not `1`, backs up `/etc/default/grub` to `/etc/default/grub.bak`
+   (never overwriting an existing backup), inserts
+   `amdgpu.noretry=1` into `GRUB_CMDLINE_LINUX_DEFAULT` idempotently, and runs
+   `update-grub`.
+3. Prints a loud **REBOOT REQUIRED** banner from a handler.
+
+**The role never reboots.** The parameter only takes effect after a manual
+reboot because `amdgpu` loads from the initramfs. A reboot also interrupts the
+Vulkan `llama-server`, so the decision stays with a human. After rebooting:
+
+```bash
+cat /sys/module/amdgpu/parameters/noretry   # must print 1
+ansible-playbook -i inventory.ini site.yml --tags rocm -e rocm_enable=true
+```
+
+`rocminfo` is then checked for `gfx90c`; a missing device is reported as a
+warning, not a failure, so the play can finish before the reboot.
+
+Do **not** set `HSA_OVERRIDE_GFX_VERSION`. On `gfx90c` it can produce silently
+wrong numerical results. The staged `verify-gpu.sh` refuses to run with it set.
+
+---
+
+## Rollback notes
+
+- **llama-server:** `systemctl disable --now llama-server`. The unit lives at
+  `/etc/systemd/system/llama-server.service`; remove it and
+  `systemctl daemon-reload` to fully revert. Re-run `--tags llama` to restore.
+- **Kokoro TTS:** the patch lives only in the `wyoming-kokoro-torch:warm`
+  image. Stopping or removing the container and starting the upstream tag
+  (`debackerl/wyoming-kokoro-torch:v3.2.0-cpu`) silently restores the slow
+  ~1.9 s per-connection model load. Symlink/copy the build context from
+  `/opt/ha-voice-kokoro` before deleting it.
+- **Wyoming STT:** `docker rm -f wyoming-onnx-asr`. Weights in `~/parak` are
+  not in the image; back that directory up separately.
+- **ROCm:** restore `/etc/default/grub.bak` over `/etc/default/grub`, run
+  `update-grub`, and reboot. Disabling `rocm_enable` stops the role from making
+  further changes but does not undo an existing kernel parameter. A TheRock
+  install in `~/rocm-gfx90c` can simply be deleted; nothing references it by
+  default.
+
+---
+
+## Layout
+
+```
+ansible.cfg                  inventory path, yaml callback, auto_silent python
+requirements.yml             community.docker
+inventory.example.ini        single-host example
+site.yml                     one play, four tagged roles
+group_vars/all.yml           shared user/home/model paths
+roles/llama_server/          llama.cpp build, assertions, systemd unit
+roles/kokoro_tts/            patched Kokoro container + handler.py + Dockerfile
+roles/wyoming_stt/            Parakeet container + reference compose.yaml
+roles/rocm_gfx90c/           opt-in noretry/TheRock + REBOOT REQUIRED handler
+```
+
+`roles/llama_server/files/` also carries the HA prompt fixtures (`ha_prompt.json`,
+`eval_ha.py`) for end-to-end tool-call checks.
+
+---
+
+## Validation performed
+
+```bash
+ansible-playbook --syntax-check -i inventory.example.ini site.yml
+ansible-playbook -i inventory.example.ini site.yml --list-tasks
+```
+
+Neither command contacts a host. The project was not executed against the live
+server: the goal was to provision from a fresh host without disturbing the
+running services.

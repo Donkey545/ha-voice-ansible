@@ -1,0 +1,15 @@
+---
+galaxy_info:
+  role_name: llama_server
+  author: dlopriore
+  description: >-
+    Builds and runs llama.cpp as the Home Assistant Assist inference server on
+    a Ryzen 5 PRO 5650GE with the Vulkan backend (Vega 7 / gfx90c).
+  license: MIT
+  min_ansible_version: "2.16"
+  platforms:
+    - name: Ubuntu
+      versions:
+        - noble
+
+dependencies: []

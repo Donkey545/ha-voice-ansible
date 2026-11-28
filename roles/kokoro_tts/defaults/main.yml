@@ -1,0 +1,27 @@
+---
+# Upstream TTS image plus the local per-process model-cache patch.
+kokoro_image_ref: "debackerl/wyoming-kokoro-torch:v3.2.0-cpu"
+
+# The patched image built by this role and run by Home Assistant.
+kokoro_image_warm: "wyoming-kokoro-torch:warm"
+
+# Host directory with kokoro-v1_0.pth, config.json and voices.
+kokoro_models_dir: "{{ ha_voice_models_dir | default('/home/dlopriore/models') }}"
+
+# Build context for the patched image (Dockerfile + handler/handler.py).
+kokoro_build_dir: /opt/ha-voice-kokoro
+
+# Container name and published port (container listens on 10210/tcp).
+kokoro_container_name: wyoming-kokoro-torch
+kokoro_host_port: 10500
+kokoro_container_port: 10210
+kokoro_voice: af_sky
+
+# Rebuild the image on every run. Off by default so the role is idempotent;
+# set to true after changing files/handler.py.
+kokoro_rebuild_image: false
+
+kokoro_docker_packages:
+  - docker.io
+  - python3-docker
+  - python3-requests

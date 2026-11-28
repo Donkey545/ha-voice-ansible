@@ -1,0 +1,16 @@
+---
+# Variables shared by every role. Override per host/group as needed.
+
+# The interactive account that owns model caches, the GGUF directory and the
+# ROCm nightly tarballs. Deliberately separate from the `llama` service user.
+ha_voice_user: "{{ ansible_user | default('dlopriore') }}"
+
+# ansible_user_dir is only available once facts are gathered; fall back to
+# /home/<user> so override runs with --limit and -e keep working.
+ha_voice_user_home: "{{ ansible_user_dir | default('/home/' ~ ha_voice_user) }}"
+
+# Kokoro model files (kokoro-v1_0.pth, config.json, voices).
+ha_voice_models_dir: "{{ ha_voice_user_home }}/models"
+
+# Wyoming ONNX ASR model cache (Parakeet weights), mounted at /data.
+ha_voice_parak_dir: "{{ ha_voice_user_home }}/parak"

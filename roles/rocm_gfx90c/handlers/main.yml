@@ -1,0 +1,26 @@
+---
+- name: Update GRUB configuration
+  ansible.builtin.command:
+    cmd: update-grub
+  register: rocm_update_grub
+  changed_when: true
+
+# Loud, unmissable, and deliberately NOT a reboot. A reboot on this host also
+# kills the running Vulkan llama-server, so it must stay a human decision.
+- name: Announce that a reboot is required
+  ansible.builtin.debug:
+    msg:
+      - "########################################################################"
+      - "#                                                                      #"
+      - "#                        REBOOT REQUIRED                               #"
+      - "#                                                                      #"
+      - "#  amdgpu.noretry={{ rocm_noretry }} was written to GRUB_CMDLINE_LINUX_DEFAULT and update-grub ran."
+      - "#  The parameter is NOT active until the host reboots: amdgpu loads from"
+      - "#  the initramfs and /sys/module/amdgpu/parameters/noretry is read-only."
+      - "#                                                                      #"
+      - "#  This role will NOT reboot automatically. Reboot when convenient, then"
+      - "#  confirm with: cat /sys/module/amdgpu/parameters/noretry"
+      - "#                                                                      #"
+      - "#  Reminder: the HIP validator must not run while llama-server is live."
+      - "#                                                                      #"
+      - "########################################################################"

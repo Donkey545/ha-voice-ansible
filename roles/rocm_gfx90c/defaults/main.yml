@@ -1,0 +1,27 @@
+---
+# Native ROCm/HIP on gfx90c (Renoir/Cezanne) is OPT-IN.
+#
+# This role NEVER reboots. It may edit /etc/default/grub and run update-grub,
+# then a handler prints a loud REBOOT REQUIRED banner. Rebooting is always a
+# manual, human decision: a live Vulkan llama-server shares this APU and a HIP
+# MODE2 reset can take it down.
+rocm_enable: false
+
+# Kernel parameter required for reliable HIP on this APU:
+#   amdgpu.noretry=1
+rocm_noretry: 1
+
+# TheRock userspace install is a ~2.1 GiB download / ~8.7 GiB extracted.
+# Off by default even when the role is enabled.
+rocm_install_therock: false
+rocm_therock_url: "https://nightly.repo.amd.com/rocm/core/tarball/therock-dist-linux-gfx90c-10.3.0a20261127.tar.gz"
+
+rocm_arch: gfx90c
+rocm_dest: "{{ ha_voice_user_home | default(ansible_user_dir | default('/home/dlopriore')) }}/rocm-gfx90c"
+rocm_dl_dir: "{{ ha_voice_user_home | default(ansible_user_dir | default('/home/dlopriore')) }}/rocm-dl"
+
+rocm_grub_file: /etc/default/grub
+rocm_grub_backup: "{{ rocm_grub_file }}.bak"
+
+# Optional helper scripts/tests staged for operators.
+rocm_helper_dir: /opt/ha-voice-rocm-gfx90c
