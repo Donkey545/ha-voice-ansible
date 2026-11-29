@@ -41,8 +41,10 @@ On the target host:
 - `amd64`, 6+ cores recommended; the build uses `-march=znver3`.
 - Network access to GitHub, Docker Hub, GHCR and (optionally) AMD's nightly
   repository.
-- The GGUF model placed manually at `/opt/models/Qwen3.5-2B-Q4_K_M.gguf`
-  (see below).
+- The GGUF model placed manually at `/opt/models/Qwen3.5-2B-MTP-Q4_K_M.gguf`
+  (see below). This **must** be the MTP build — the plain
+  `Qwen3.5-2B-Q4_K_M.gguf` has no MTP head and cannot use the enabled
+  speculative decoding.
 - Model caches for TTS/STT: `~/models` (Kokoro) and `~/parak` (Parakeet) are
   preserved and used if present.
 
@@ -91,15 +93,54 @@ the `llama` tag:
 
 ```bash
 # from your workstation
-scp Qwen3.5-2B-Q4_K_M.gguf dlopriore@usrv:/tmp/
+scp Qwen3.5-2B-MTP-Q4_K_M.gguf dlopriore@usrv:/tmp/
 ssh dlopriore@usrv
-sudo install -m 0644 /tmp/Qwen3.5-2B-Q4_K_M.gguf /opt/models/
+sudo install -m 0644 /tmp/Qwen3.5-2B-MTP-Q4_K_M.gguf /opt/models/
 ```
 
 The role asserts the file exists and is non-zero, with an actionable failure
 message if it is missing. It also asserts that `build.ninja` contains
 `-march=znver3` and that `llama-server` links `libvulkan`; a CPU-only or
 non-Vulkan build fails the play rather than serving from a wrong binary.
+
+### MTP speculative decoding: model swap + one mandatory flag
+
+`llama_model_file` is the **MTP** build (`Qwen3.5-2B-MTP-Q4_K_M.gguf`, 25
+blocks, 4 `nextn` tensors). The older `Qwen3.5-2B-Q4_K_M.gguf` has **0 nextn
+tensors**, so `--spec-type draft-mtp` has no head to draft with — swapping the
+flag alone does nothing. Point both `-m` and `-md` at the MTP file: the draft
+model is the target itself, so weight pages are shared (~+1.2 GB, ~3.5 GB
+resident total).
+
+```yaml
+llama_spec_type: draft-mtp
+llama_spec_draft_n_max: 3
+llama_spec_draft_backend_sampling: false
+```
+
+- `llama_spec_type: none` removes all three spec arguments and renders a unit
+  identical to the pre-MTP one.
+- **`llama_spec_draft_backend_sampling: false` is not optional.** With backend
+  sampling enabled MTP measures **25.71 t/s** versus **41.35 t/s** without it at
+  `n_max=3` — i.e. *slower than no speculation at all*. Host-side sampling, not
+  the draft forward pass, is the bottleneck on a 7-CU iGPU.
+- Do not raise `llama_spec_draft_n_max` above 3: 6 measures **0.84x**.
+- Measured result: 1.34x greedy / ~1.17x at temperature 0.7; median tool-call
+  latency **1,500 ms → 966 ms** with unchanged accuracy.
+- The tokenizers match exactly (248,320 tokens, 247,587 byte-identical merges),
+  and the plain Qwen3.5-0.8B model is **not** a useful drafter here (0.86x at
+  best).
+
+Full measurements, sweep and verification steps:
+`ha-voice-llama-server/docs/MTP.md`.
+
+After applying, confirm the installed unit and the running server, not just the
+repo copy:
+
+```bash
+systemctl cat llama-server | grep -E "MTP|spec-type|no-spec-draft"
+journalctl -u llama-server -b --no-pager | grep -iE "spec|draft"
+```
 
 Verify the server:
 

@@ -20,7 +20,11 @@ ExecStart={{ llama_build_dir }}/bin/llama-server \
   --ctx-size {{ llama_ctx_size }} --parallel {{ llama_parallel }} \
   -fa on -ctk q8_0 -ctv q8_0 \
   --jinja --metrics --reasoning off \
-  -t {{ llama_threads }} -ngl {{ llama_ngl }}
+{% if llama_spec_type is defined and llama_spec_type != 'none' %}  --spec-type {{ llama_spec_type }} \
+  -md {{ llama_models_dir }}/{{ llama_model_file }} \
+  --spec-draft-n-max {{ llama_spec_draft_n_max }} \
+{% if not llama_spec_draft_backend_sampling | bool %}  --no-spec-draft-backend-sampling \
+{% endif %}{% endif %}  -t {{ llama_threads }} -ngl {{ llama_ngl }}
 Restart=on-failure
 RestartSec=3
 LimitNOFILE=65536

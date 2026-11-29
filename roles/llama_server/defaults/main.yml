@@ -8,7 +8,19 @@ llama_commit: 9c003a9
 llama_src_dir: /opt/llama.cpp
 llama_build_dir: /opt/llama.cpp/build-vk
 llama_models_dir: /opt/models
-llama_model_file: Qwen3.5-2B-Q4_K_M.gguf
+llama_model_file: Qwen3.5-2B-MTP-Q4_K_M.gguf
+
+# MTP speculative decoding. The draft model is the target file itself
+# (`-md` points at the same GGUF), so the weight pages are shared.
+# `llama_spec_type: none` disables the block entirely and renders a unit
+# identical to the pre-MTP one.
+# NOTE: llama_spec_draft_backend_sampling must stay false. With backend
+# sampling enabled, MTP measures ~17% SLOWER than no speculation (25.71 vs
+# 41.35 t/s at n_max=3) because host-side sampling is the bottleneck on a
+# 7-CU iGPU. See ha-voice-llama-server/docs/MTP.md.
+llama_spec_type: draft-mtp
+llama_spec_draft_n_max: 3
+llama_spec_draft_backend_sampling: false
 llama_user: llama
 llama_group: llama
 llama_render_group: render
