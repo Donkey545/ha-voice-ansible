@@ -187,7 +187,11 @@ roles/rocm_gfx90c/           opt-in noretry/TheRock + REBOOT REQUIRED handler
 ```
 
 `roles/llama_server/files/` also carries the HA prompt fixtures (`ha_prompt.json`,
-`eval_ha.py`) for end-to-end tool-call checks.
+`eval_ha.py`) for end-to-end tool-call checks, plus
+`HA-INSTRUCTIONS.md` — the instruction block that must be pasted into Home
+Assistant's **LLM instructions** field (7/8 → 8/8 on the eval). It is a
+reference copy; the canonical version lives in
+`ha-voice-llama-server/docs/HA-INSTRUCTIONS.md`.
 
 ---
 
