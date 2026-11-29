@@ -7,7 +7,7 @@ measurements and patches:
 
 | Role | Source repo | What it provisions |
 |---|---|---|
-| `llama_server` | `ha-voice-llama-server` | llama.cpp built for `znver3` + Vulkan, systemd unit on `:8080` |
+| `llama_server` | `ha-voice-llama-server` | llama.cpp built for `znver3` + Vulkan, systemd unit on `:8090` |
 | `kokoro_tts` | `ha-voice-kokoro` | Patched Kokoro TTS Wyoming container on `:10500`, models in `~/models` |
 | `wyoming_stt` | `ha-voice-wyoming-stt` | Parakeet TDT ONNX ASR container on `:10300`, weights in `~/parak` |
 | `rocm_gfx90c` | `ha-voice-rocm-gfx90c` | **Opt-in** `amdgpu.noretry=1` and optional TheRock gfx90c userspace |
@@ -145,8 +145,8 @@ journalctl -u llama-server -b --no-pager | grep -iE "spec|draft"
 Verify the server:
 
 ```bash
-curl -fsS http://127.0.0.1:8080/health
-curl -fsS http://127.0.0.1:8080/v1/models
+curl -fsS http://127.0.0.1:8090/health
+curl -fsS http://127.0.0.1:8090/v1/models
 ```
 
 ---

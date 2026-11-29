@@ -2,7 +2,7 @@
 
 This is the text to paste into Home Assistant's **LLM instructions** field for
 the conversation agent that uses the `home-assistant` OpenAI-compatible endpoint
-(`http://<server>:8080/v1`) backed by this llama-server deployment.
+(`http://<server>:8090/v1`) backed by this llama-server deployment.
 
 Paste the block below verbatim. It is not cosmetic: without it the model scores
 **7/8** on `fixtures/eval_ha.py`, and the one failure is the area-targeting case

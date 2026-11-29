@@ -25,7 +25,7 @@ llama_user: llama
 llama_group: llama
 llama_render_group: render
 llama_host: 0.0.0.0
-llama_port: 8080
+llama_port: 8090
 llama_ctx_size: 16384
 llama_parallel: 1
 llama_threads: 6
