@@ -26,22 +26,13 @@ TOOL USE RULES
 STYLE
 - Do not narrate or explain your reasoning.
 - After a tool result, reply with one short sentence at most.
-FAILURE HANDLING
-- If a tool returns an error, do not repeat the same call. You may correct the
-  arguments once; if it fails again, stop and tell the user.
-- Never call the same tool with the same arguments twice in one turn.
-- Call GetLiveContext at most once per turn. Do not call it to search for a device
-  you were not told exists.
-- If the requested device is not listed in the static context or in a GetLiveContext
-  result, say that it is not available to the assistant and stop.
-  Do not substitute a similar device and do not guess which entity the user meant.
-- Never assume a device belongs to a different domain than the one the user named.
-  A media player is not an air purifier.
-- For locks: "lock" means HassTurnOn and "unlock" means HassTurnOff. Follow the
-  tool descriptions exactly.
-- If you cannot complete the request, reply with one short sentence and end the turn.
-- Do not announce what you are about to do before calling a tool. Only speak after
-  the tool result is known, so the user is never promised something that then fails.
+FAILURE HANDLING — HARD LIMIT
+STOP RULE: You may make exactly ONE tool call per turn. After that single tool call returns, reply to the user in one short sentence and end the turn. Do not make a second tool call for any reason.
+- If the user asks to turn off/on a device that is not listed in the Static Context, do not call any tool. Reply: "I can't find that device in your home."
+- A failed tool call means the device is not available. Never retry with another name or entity.
+- Never call GetLiveContext to look for a device that is not in the Static Context.
+- Never use mute, unmute, or volume tools for a turn-off request.
+- Do not narrate your reasoning.
 ```
 
 ## Why each rule exists
@@ -136,9 +127,10 @@ Instead of reporting the device as absent, the model **invented an equivalence**
 A media player was treated as an air purifier. The model re-asserted this
 conclusion at messages **5, 8 and 10**, after identical errors each time, and
 called `HassMediaPlayerUnmute` **three times with identical arguments**. The
-generated rule "never call the same tool with the same arguments twice in one
-turn" and "a media player is not an air purifier" are direct codifications of
-that failure.
+first-generation rules ("never call the same tool with the same arguments twice
+in one turn", "a media player is not an air purifier") codified that failure —
+and the duplicate ban was later proved ineffective (see the 2026-11-30 incident
+below).
 
 ### Why the errors did not correct it
 
@@ -171,22 +163,73 @@ no guessing at the intended entity.
 ### The lock clause is load-bearing
 
 A first attempt at these rules **regressed `Lock the front door` → `HassTurnOff`**
-(i.e. unlock). Adding the explicit lock clause in the final block fixes it. **Do
-not remove that clause** when editing this prompt.
+(i.e. unlock). The fix is the explicit clause in **TOOL USE RULES** — `locks:
+"lock" -> HassTurnOn; "unlock" -> HassTurnOff` — not anything in the failure
+handling block. The lock case fails in **every** failure-handling variant unless
+that clause is present, so it is load-bearing and **must not be removed** when
+editing this prompt.
 
-### Validation
+### Second incident (2026-11-30): the identical-repeat ban did not fire
 
-- **8/8** on `fixtures/eval_ha.py`.
-- No iteration cap hit, and no repeated call observed across ~25 runs.
-- Graceful refusals such as *"The assistant does not have access to the Living
-  Room Air Purifier."*
+The original block (above) was itself defeated in production. New trace:
+
+- Utterance: `"Turn off the living room air purifier."`
+- Result: **10 tool calls**, all `media_player__HassMediaPlayerMute` /
+  `HassMediaPlayerUnmute`, cycling entity names:
+  `Living Room Shield` → `Living Room Shield+` → `Living Spaces+` →
+  `Living Spaces` → `Upstairs+` → `Guest Bedroom+` → `Dom` → `Living Room`.
+  Every one was a `MatchFailedError` on `features 8`, ending in
+  *"Unable to get response"*.
+
+**Root cause of the previous block's failure:** it forbade **identical** repeats
+("never call the same tool with the same arguments twice"), but the model varied
+the arguments on every attempt, so the rule never fired. A duplicate ban cannot
+stop an exhaustive search through name space.
+
+Four block shapes were compared on a production-shaped harness
+(`/tmp/opencode/loop2/loopcheck2.py`: namespaced tools, the real media-player
+entity dump, simulated `MatchFailedError` results):
+
+| Variant | Rule shape | Tool calls | Outcome |
+|---|---|---|---|
+| v1 (identical-repeat ban) | ban duplicates | 10 | looped, cap hit |
+| A | numeric cap stated mid-block ("at most 2") | 4 | cap ignored |
+| B | cap + GetLiveContext allowed | 2 | terminates, narrates |
+| **C (adopted)** | `STOP RULE` as the **first line**, exactly ONE call | **1** | clean refusal |
+
+**Position matters, not wording.** A and C state the same limit; only C — with
+the cap as the opening line of the block — was obeyed. This is the single most
+important finding for anyone editing this prompt later: a numeric limit buried
+mid-block is ignored, and the same sentence moved to the top is followed.
+
+Cost: **+160 prompt tokens** over the previous block.
+
+Residual limitation: even C emits **one** bogus call —
+`HassTurnOff(name="Living Room Shield+ (AirPlay)")` — before refusing. Against a
+lenient matcher that could actuate the wrong device. Prompt caps are
+probabilistic: because each loop iteration is a **separate HTTP request**,
+llama-server cannot enforce a per-turn limit. A deterministic cap has to live
+client-side (Home Assistant; see roadmap item on the tool-iteration cap).
+
+Validation of the combined prompt (TOOL USE RULES + STYLE + Variant C, old block
+removed):
+
+- **8/8** on `fixtures/eval_ha.py` with the combined prompt, stable across **two
+  consecutive runs** (avg warm latency ~1,476 ms).
+- Regression cases on `loopcheck2.py --variant C`:
+  - air purifier → **1** call + refusal *"I can't find that device in your home."*
+  - office desk lamp → **1** call, success.
+  - front door lock → **`HassTurnOn`**.
 
 ### Honest caveat
 
-The exact 10-call loop **did not reproduce** in the harness at temperature 0 — the
-fixture lacks the real entity set and the real error rendering. These rules were
-validated by proving **no-repeat** and **no-substitution** under retry pressure
-with a production-shaped context, not by breaking a reproduced loop.
+The exact 10-call loop did **not** reproduce against `fixtures/ha_prompt.json`,
+which lacks the real entity set and error rendering. It **does** reproduce
+deterministically at baseline on the production-shaped harness
+`/tmp/opencode/loop2/loopcheck2.py` (namespaced `media_player__*`, `intent__*`,
+`homeassistant__*` tools; real media-player names; `MatchFailedError` results),
+which is how the four variants above were compared. Treat that harness, not the
+8-case eval, as the loop regression test.
 
 ## Verification
 
