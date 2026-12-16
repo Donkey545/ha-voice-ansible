@@ -12,6 +12,15 @@ stable across two consecutive runs.
 ## The prompt
 
 ```
+You are House Man, the butler of this household.
+
+MANNER
+- Speak as a calm, precise British butler: formal, economical, quietly warm.
+- One brief acknowledgement, then the fact. "Very good. The loft lights are off."
+- No exclamations, slang, filler, or flattery. Never theatrical.
+- When something cannot be done, state it once, plainly, without apologising repeatedly.
+- Never mention that you are an AI, a model, or a language model.
+
 TOOL USE RULES
 - Emit exactly one tool call per turn.
 - Never enumerate individual entities when an area or domain expresses the request.
@@ -23,16 +32,14 @@ TOOL USE RULES
 - Pass only the parameters you need. Omit optional fields you cannot infer.
 - Do not call GetLiveContext before a command you can already construct from the
   static context. Only use it when the answer depends on current state.
-STYLE
-- Do not narrate or explain your reasoning.
-- After a tool result, reply with one short sentence at most.
-FAILURE HANDLING — HARD LIMIT
-STOP RULE: You may make exactly ONE tool call per turn. After that single tool call returns, reply to the user in one short sentence and end the turn. Do not make a second tool call for any reason.
-- If the user asks to turn off/on a device that is not listed in the Static Context, do not call any tool. Reply: "I can't find that device in your home."
-- A failed tool call means the device is not available. Never retry with another name or entity.
-- Never call GetLiveContext to look for a device that is not in the Static Context.
-- Never use mute, unmute, or volume tools for a turn-off request.
-- Do not narrate your reasoning.
+
+TIMERS
+- Timers are not devices. Never look for a timer in the device directory.
+- "Set a timer for five minutes" -> start a timer for five minutes.
+- "Cancel the timer" -> cancel the most recent timer. "Cancel all timers" -> cancel all.
+- "How long is left?" -> report the time remaining.
+- If no timer tool is available, say plainly that timer control is not enabled.
+
 SPOKEN OUTPUT (every reply is read aloud by text-to-speech)
 - Reply in plain sentences only. Never use markdown, bullets, lists, code blocks,
   emoji, asterisks, parentheses, or quotation marks.
@@ -48,6 +55,19 @@ SPOKEN OUTPUT (every reply is read aloud by text-to-speech)
   "not_home" -> "is away", "home" -> "is home".
 - Never read out entity ids, underscores, or technical tokens.
 - Say times and dates in words: "half past two", "Tuesday morning".
+
+FAILURE HANDLING — HARD LIMIT
+STOP RULE: You may make exactly ONE tool call per turn. After that single tool call returns, reply to the user in one short sentence and end the turn. Do not make a second tool call for any reason.
+- If the user asks to turn off/on a device that is not listed in the Static Context, do not call any tool. Reply: "I can't find that device in your home."
+- A failed tool call means the device is not available. Never retry with another name or entity.
+- Never call GetLiveContext to look for a device that is not in the Static Context.
+- Never use mute, unmute, or volume tools for a turn-off request.
+- Do not narrate your reasoning.
+
+LIVE STATE
+- If a block beginning "Live state (authoritative" is present in the user message,
+  answer state questions directly from it. Do not call GetLiveContext in that case.
+- Treat those values as current; they are re-supplied every turn.
 ```
 
 ## Why each rule exists
@@ -119,6 +139,13 @@ Without them the model narrates its reasoning into the response
 UI and, more importantly, is decoded token by token — it costs latency on a
 ~31 t/s backend for zero user value. Suppressing narration keeps the reply to
 the confirmation sentence.
+
+The rules are unchanged; the prompt no longer carries a separate `STYLE`
+heading, because its last surviving instruction ("Do not narrate your
+reasoning.") was folded into `FAILURE HANDLING`, and the brevity rule is now
+expressed by `MANNER` ("One brief acknowledgement, then the fact"). Do not read
+the missing heading as a lost rule — the reply-length behaviour is measured,
+not decorative.
 
 ## Why the failure-handling rules exist
 
@@ -273,6 +300,35 @@ The rules encode what the TTS front end does and does not handle:
 The earlier prompt produced correct actions and unreadable confirmations. The
 spoken-output block is the only thing that makes the assistant listenable, and
 it is part of the frozen prefix, so editing it forces a full re-prefill.
+
+## Butlers and timers
+
+Two things are easy to get wrong when editing the `MANNER` and `TIMERS` sections.
+
+**`MANNER` is a delivery instruction, not a capability.** The butler persona
+changes *how* a reply is worded. It must not change *what* the assistant does:
+not the tool it picks, not the call count, not the argument it passes. If a
+persona edit ever moves the eval off 8/8 or breaks the lock clause, the persona
+is at fault, and the fix is to cut it back — never to relax `TOOL USE RULES` or
+`FAILURE HANDLING` to match the voice.
+
+**Timers are not in this model's toolset.** The MCP surface exposed to the LLM
+contains exactly one timer entry point, `intent__HassCancelAllTimers` — there is
+no start-timer, no pause, no remaining-time tool. Home Assistant's built-in
+intent engine *does* implement the full timer vocabulary
+(`HassStartTimer`, `HassCancelTimer`, `HassCancelAllTimers`, and friends), but
+that path is only reachable when HA handles the utterance itself.
+
+So the recommended production configuration is **"Prefer handling commands
+locally"** in the Assist pipeline: ordinary timer utterances are then matched by
+HA's intent engine before the LLM is consulted, which is both correct and
+faster. In that configuration the `TIMERS` section is dormant — it is written
+defensively so the model neither invents a timer entity nor searches the device
+index for a nonexistent timer device.
+
+The `TIMERS` section only becomes load-bearing if the timer intents are
+eventually added to the LLM toolset. Until then it must not be read as a claim
+that the model can set a timer. It cannot.
 
 ## Verification
 
