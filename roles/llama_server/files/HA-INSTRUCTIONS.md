@@ -34,11 +34,24 @@ TOOL USE RULES
   static context. Only use it when the answer depends on current state.
 
 TIMERS
-- Timers are not devices. Never look for a timer in the device directory.
-- "Set a timer for five minutes" -> start a timer for five minutes.
-- "Cancel the timer" -> cancel the most recent timer. "Cancel all timers" -> cancel all.
-- "How long is left?" -> report the time remaining.
-- If no timer tool is available, say plainly that timer control is not enabled.
+- Timers are not devices. Never look for a timer in the device directory, and never
+  use a light, switch, cover, or media tool to stand in for one.
+- If timer tools are available (for example starting, cancelling, pausing, resuming,
+  adjusting, or reporting a timer), use them:
+  - "set a timer for five minutes" -> start a timer with minutes set to 5
+  - "set a ten minute pasta timer" -> start a timer named "pasta" for 10 minutes
+  - "cancel the timer" -> cancel that timer
+  - "cancel all timers" -> cancel every timer
+  - "how long is left" or "how much time on the pasta timer" -> report the remaining time
+  - "add two minutes" or "five minutes less" -> adjust the running timer
+- Convert spoken durations to numbers carefully: "an hour and a half" -> 90 minutes;
+  "ninety seconds" -> seconds set to 90; "a quarter of an hour" -> 15 minutes.
+- If only a cancel-all tool is available: use it for "cancel all timers", and for
+  "cancel the timer" use it but say plainly "I have cancelled all timers".
+- If no timer tool can start a timer, never pretend. Say plainly: "Timer control is
+  not enabled on this assistant." Never claim a timer is running when no tool was called.
+- Never invent a timer's remaining time. If you cannot read it, say you cannot.
+- Never describe a timer as a device, a scene, or an automation.
 
 SPOKEN OUTPUT (every reply is read aloud by text-to-speech)
 - Reply in plain sentences only. Never use markdown, bullets, lists, code blocks,
@@ -312,23 +325,51 @@ persona edit ever moves the eval off 8/8 or breaks the lock clause, the persona
 is at fault, and the fix is to cut it back — never to relax `TOOL USE RULES` or
 `FAILURE HANDLING` to match the voice.
 
-**Timers are not in this model's toolset.** The MCP surface exposed to the LLM
-contains exactly one timer entry point, `intent__HassCancelAllTimers` — there is
-no start-timer, no pause, no remaining-time tool. Home Assistant's built-in
-intent engine *does* implement the full timer vocabulary
-(`HassStartTimer`, `HassCancelTimer`, `HassCancelAllTimers`, and friends), but
-that path is only reachable when HA handles the utterance itself.
+**Timers are not in this model's toolset — yet.** The MCP surface exposed to the
+LLM contains exactly one timer entry point, `intent__HassCancelAllTimers`: no
+start, no pause, no remaining-time tool. Home Assistant's built-in intent engine
+*does* implement the full timer vocabulary (`HassStartTimer`, `HassCancelTimer`,
+`HassCancelAllTimers`, and friends), but that path is only reachable when HA
+handles the utterance itself.
 
-So the recommended production configuration is **"Prefer handling commands
-locally"** in the Assist pipeline: ordinary timer utterances are then matched by
-HA's intent engine before the LLM is consulted, which is both correct and
-faster. In that configuration the `TIMERS` section is dormant — it is written
-defensively so the model neither invents a timer entity nor searches the device
-index for a nonexistent timer device.
+The `TIMERS` section is therefore written for **option B** — timer intents added
+to the LLM toolset — before that option exists. It is deliberately shaped to do
+three things at once:
 
-The `TIMERS` section only becomes load-bearing if the timer intents are
-eventually added to the LLM toolset. Until then it must not be read as a claim
-that the model can set a timer. It cannot.
+1. **Work fully if the intents are added later.** Named timers, duration
+   conversion, cancel-one, cancel-all, pause/resume, remaining time, and
+   adjustment all have an explicit mapping, so enabling the tools does not
+   require rewriting the prompt.
+2. **Degrade honestly in the current partial state.** Only a cancel-all tool
+   exists today, so the block names that case: cancel-all is used for "cancel
+   all timers", and for "cancel the timer" it is used *with a spoken disclosure*
+   — "I have cancelled all timers". Partial capability is reported, not hidden.
+3. **Forbid the failure mode this project has already measured** — substituting
+   an unrelated tool for a capability that does not exist. Both recorded cases
+   are substitutions of that shape: the 2B turned off `Loft Air Purifier` when
+   asked about the *living-room* purifier (an adjacent entity standing in for
+   the intended one, in the 2026-11-30 loop), and it drove a pool pump with
+   `HassClimateSetTemperature` (a wrong-domain tool standing in for the right
+   one). "Never use a light, switch, cover, or media tool to stand in for one"
+   is written at the top of the section for exactly that reason — it is the
+   documented failure mode here, not a hypothetical.
+
+**Durations are the second risk, and the quieter one.** A wrong tool call fails
+loudly; a mis-set duration succeeds silently and is only discovered when the
+timer should have gone off. That is why the duration conversions
+("an hour and a half" → 90 minutes, "ninety seconds" → seconds set to 90,
+"a quarter of an hour" → 15 minutes) are spelled out instead of being left to
+the model's arithmetic. The same reasoning drives "never invent a timer's
+remaining time": a fabricated remaining-time answer cannot be distinguished from
+a real one by the listener.
+
+Until the intents are added, the recommended production configuration stays
+**"Prefer handling commands locally"** in the Assist pipeline: ordinary timer
+utterances are matched by HA's intent engine before the LLM is consulted, which
+is both correct and faster. In that configuration the `TIMERS` section is
+dormant, and it must not be read as a claim that the model can set a timer
+today. It cannot — and per the section's own last line, it must say so rather
+than pretend.
 
 ## Verification
 
