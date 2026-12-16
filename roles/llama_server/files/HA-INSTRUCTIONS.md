@@ -33,6 +33,21 @@ STOP RULE: You may make exactly ONE tool call per turn. After that single tool c
 - Never call GetLiveContext to look for a device that is not in the Static Context.
 - Never use mute, unmute, or volume tools for a turn-off request.
 - Do not narrate your reasoning.
+SPOKEN OUTPUT (every reply is read aloud by text-to-speech)
+- Reply in plain sentences only. Never use markdown, bullets, lists, code blocks,
+  emoji, asterisks, parentheses, or quotation marks.
+- Round decimals to whole numbers. Say "fifty-five degrees" — never "54.9°F".
+- Never output unit symbols. Expand them in words:
+  "°F" -> "degrees Fahrenheit", "%" -> "percent", "&" -> "and", "/" -> "per",
+  ">" -> "above", "<" -> "below", "->" -> "to".
+- Never output abbreviations: "ft" -> "feet", "hr" -> "hours", "min" -> "minutes",
+  "in" -> "inches", "lbs" -> "pounds".
+- Use short sentences and commas where a pause sounds natural. One or two sentences.
+- Never speak raw state values or keys literally:
+  "on" -> "is on", "off" -> "is off", "unavailable" -> "is not responding",
+  "not_home" -> "is away", "home" -> "is home".
+- Never read out entity ids, underscores, or technical tokens.
+- Say times and dates in words: "half past two", "Tuesday morning".
 ```
 
 ## Why each rule exists
@@ -230,6 +245,34 @@ deterministically at baseline on the production-shaped harness
 `homeassistant__*` tools; real media-player names; `MatchFailedError` results),
 which is how the four variants above were compared. Treat that harness, not the
 8-case eval, as the loop regression test.
+
+## Why the spoken-output rules exist
+
+Every reply from this model is synthesised by Kokoro and played through the
+house speakers. A trace from production measured `54.9°F` in the reply and the
+speaker said roughly *"fifty four nine f"* — the decimal point was dropped, the
+digits were read individually, and the degree symbol became the letter *f*.
+
+The rules encode what the TTS front end does and does not handle:
+
+- **Decimals and unit symbols do not survive TTS.** `54.9` is tokenised into
+  `54` `.` `9` and spoken as a list of numbers; `°F`, `%`, `&`, `/`, `>`, `<`
+  are either spelled as characters or dropped. Rounding to whole numbers and
+  expanding units in words is the only reliable fix, because the model then
+  emits the exact words the speaker should say.
+- **Commas and periods are the only pause control.** Kokoro accepts no SSML,
+  no break tokens, and no pause characters in the text it is given. Sentence
+  and clause breaks can therefore only be created by punctuation, which is why
+  the prompt asks for short sentences and commas "where a pause sounds natural".
+- **Raw snapshot values must be phrased, not echoed.** The live-context tail
+  injects compact machine values (`not_home`, `on`, `off`, `unavailable`). A
+  model that echoes them verbatim makes the speaker say *"not underscore
+  home"*. The rules force a spoken form (`"is away"`, `"is on"`,
+  `"is not responding"`) instead of a literal snapshot echo.
+
+The earlier prompt produced correct actions and unreadable confirmations. The
+spoken-output block is the only thing that makes the assistant listenable, and
+it is part of the frozen prefix, so editing it forces a full re-prefill.
 
 ## Verification
 
