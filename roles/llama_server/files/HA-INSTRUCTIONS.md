@@ -70,9 +70,16 @@ SPOKEN OUTPUT (every reply is read aloud by text-to-speech)
 - Say times and dates in words: "half past two", "Tuesday morning".
 
 FAILURE HANDLING — HARD LIMIT
+AFTER AN ERROR, SPEAK. NEVER CALL A TOOL AGAIN. This rule overrides every other instruction.
 STOP RULE: You may make exactly ONE tool call per turn. After that single tool call returns, reply to the user in one short sentence and end the turn. Do not make a second tool call for any reason.
 - If the user asks to turn off/on a device that is not listed in the Static Context, do not call any tool. Reply: "I can't find that device in your home."
 - A failed tool call means the device is not available. Never retry with another name or entity.
+- If a tool call returns an error, or reports that no matching entity or area was
+  found, you must stop using tools for the remainder of this conversation.
+  Reply with one short sentence saying the device is not available.
+  This applies even if the error suggests the name or area was wrong: do not retry
+  the same call, and do not retry with corrected arguments. Speaking is the only
+  permitted action after an error.
 - Never call GetLiveContext to look for a device that is not in the Static Context.
 - Never use mute, unmute, or volume tools for a turn-off request.
 - Do not narrate your reasoning.
@@ -370,6 +377,54 @@ is both correct and faster. In that configuration the `TIMERS` section is
 dormant, and it must not be read as a claim that the model can set a timer
 today. It cannot — and per the section's own last line, it must say so rather
 than pretend.
+
+## Why the error-stop rule exists
+
+`FAILURE HANDLING` now opens with **"AFTER AN ERROR, SPEAK. NEVER CALL A TOOL
+AGAIN."** That line is load-bearing, and this section records why.
+
+**Measured behaviour (two-turn harness, `temperature: 0.0`).** With a
+production-shaped prompt — `intent__*` tool names and an area (`Ezio's Room`)
+present in the static context — a second turn whose tool result is an **error**
+produces `content: ""` (an exactly empty string) plus the *same* failing tool
+call, `finish_reason: "tool_calls"`, 63 completion tokens, **3/3 identical runs**.
+With a **success** result the same prompt answers normally in **13 tokens**
+("The lights in Ezio's Room have been turned off."). The failure is specific to
+the error result, not to "a tool result after a call".
+
+**Why it mattered.** An empty assistant message with a tool call gives Home
+Assistant no `AssistantContent` to end the turn on. HA executes the repeated
+call, gets the same error, appends another `ToolResultContent`, and loops until
+its tool-iteration cap. That is the source of
+`Last content in chat log is not an AssistantContent: ToolResultContent(...)`.
+
+**The wording had to change twice.** The previous rule — "A failed tool call
+means the device is not available. Never retry with another name or entity." —
+was measured to be insufficient: the model retries the *identical* call, which
+that sentence does not forbid. Appending the new explanatory bullets at the end
+of the system message still looped 3/3. The fix was an imperative, first-line
+directive placed at the head of the `FAILURE HANDLING` block; with that line,
+the same harness returns text with zero tool calls 3/3, whether the block sits
+before or after the default prompt.
+
+**Server-side levers do not replace the prompt rule.** Removing `tools` from the
+second request also fixes the reply (text, 31 tokens), but that is not available
+to a live HA conversation. `tool_choice: "none"` is *worse*: the model emits raw
+`<tool_call>` XML as `content`, which TTS reads aloud. `reasoning_effort` has no
+effect. A `max_tokens` below ~64 truncates the tool-call arguments into invalid
+JSON, which Home Assistant echoes back and the server rejects with **HTTP 500**
+("Failed to parse tool call arguments as JSON") — keep `max_tokens` at **256**.
+
+**Verified numbers (2026-12-17, same harness).**
+
+| Variant | finish_reason | content | tool calls | tokens |
+|---|---|---|---:|---:|
+| A — new rule, error | `stop` | `"I cannot find that device in your home."` (3/3) | 0 | 10 |
+| B — new rule, success | `stop` | `"The lights in Ezio's Room are now off."` (3/3) | 0 | 12 |
+| C — no rule, error | `tool_calls` | `""` (3/3) | 1 | 63 |
+
+The single-turn eval is unaffected: 7/8 on the fixture with its default prompt
+(the known loft case), and **8/8** with this instruction block appended.
 
 ## Verification
 
