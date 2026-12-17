@@ -4,10 +4,15 @@ This is the text to paste into Home Assistant's **LLM instructions** field for
 the conversation agent that uses the `home-assistant` OpenAI-compatible endpoint
 (`http://<server>:8090/v1`) backed by this llama-server deployment.
 
-Paste the block below verbatim. It is not cosmetic: without it the model scores
-**7/8** on `fixtures/eval_ha.py`, and the one failure is the area-targeting case
-that produced the original 8-call tool loop. With it, the eval is **8/8** and
-stable across two consecutive runs.
+Paste the block below verbatim. It is not cosmetic. Before the tool-schema patch
+(2026-12-17) the default prompt scored **7/8** on `fixtures/eval_ha.py` — the miss
+was the area-targeting case that produced the original 8-call tool loop — and
+**8/8** with this block. The patched schema now scores **8/8 even on the default
+prompt**, but that does not retire the block: the room-wide alias case (a command
+worded exactly like an area's device name, e.g. "turn off the master bedroom
+lights" where one lamp is aliased `Master Bedroom Lights`) still narrows to one
+lamp **3/3** without it and targets the whole area **3/3** with it. See
+"Why the colour and area rules exist" below.
 
 ## The prompt
 
@@ -32,6 +37,17 @@ TOOL USE RULES
 - Pass only the parameters you need. Omit optional fields you cannot infer.
 - Do not call GetLiveContext before a command you can already construct from the
   static context. Only use it when the answer depends on current state.
+
+LIGHT COLOUR AND BRIGHTNESS
+- For warm white, soft white or cool white, use temperature in kelvin:
+  warm white 2700, soft white 3000, daylight 5000.
+  There is no "warm white" colour. Never send it as text.
+- Only use color with a plain CSS colour name: red, orange, yellow, green,
+  cyan, blue, purple, pink, white, ivory, gold, silver.
+- Send temperature or color, never both in the same call.
+- brightness is a percentage from 0 to 100, not 0 to 255.
+- To control a whole room, send only area and domain. Omit name.
+  Sending name restricts the command to the single matching device.
 
 TIMERS
 - Timers are not devices. Never look for a timer in the device directory, and never
@@ -431,9 +447,17 @@ The single-turn eval is unaffected: 7/8 on the fixture with its default prompt
 All figures measured on this host against the served 2B model
 (`home-assistant` alias), Vulkan backend.
 
-- `fixtures/eval_ha.py` with the fixture's **default** HA prompt: **7/8**.
-- `fixtures/eval_ha.py` with this instruction block: **8/8**, and the same 8/8
-  on a second consecutive run.
+- `fixtures/eval_ha.py` with the fixture's **default** HA prompt:
+  **7/8** before the 2026-12-17 tool-schema patch, **8/8** after it (3
+  consecutive runs, ~1,017 ms warm).
+- `fixtures/eval_ha.py` with this instruction block: **8/8** (measured before the
+  patch, stable across consecutive runs).
+- `fixtures/eval_ha_colors.py` (4 colour / room-wide cases) on
+  `fixtures/ha_prompt_colors.json` (patched schema + this block + a four-light
+  Master Bedroom area): **4/4**, 3 consecutive runs, deterministic.
+- `fixtures/eval_ha_colors.py` on the bare `fixtures/ha_prompt.json` (patched
+  schema, no instruction block, no Master Bedroom entities): **3/4** — the
+  room-wide case fails and emits `name` 3/3. The rule has to be in the request.
 
 Generalization probes — utterances not present in the fixture — **7/7**:
 
@@ -453,15 +477,19 @@ the direction rule holds in both directions for both locks and covers.
 
 ## Caveat: the fixture under-reports production quality
 
-`fixtures/ha_prompt.json` is a **snapshot of Home Assistant's default prompt**.
-It does **not** include the instruction block above. Therefore:
+`fixtures/ha_prompt.json` is a **snapshot of Home Assistant's default prompt**
+plus the patched light/area tool schemas from 2026-12-17. It does **not**
+include the instruction block above. Therefore:
 
-- Running `eval_ha.py` unmodified measures the *default* configuration: **7/8**.
-- The 8/8 result is obtained by adding this block to the message list / HA
-  instructions field before running the eval.
+- Running `eval_ha.py` unmodified measures the *default* configuration: **8/8**
+  since the schema patch (**7/8** before it).
+- The fixture's 8/8 does **not** cover the room-wide alias case: that needs the
+  instruction block, and it is measured separately in
+  `fixtures/eval_ha_colors.py` (3/4 bare, 4/4 with the block).
 - A passing eval on the fixture alone is **not** evidence that production is
   healthy; production quality depends on this block actually being present in
-  Home Assistant's LLM instructions field.
+  Home Assistant's LLM instructions field, which today it is not (see the
+  roadmap backlog: the instruction prompt is not in HA's request path).
 
 If the fixture is ever updated to include this block, the doc and the numbers
 here must be updated together — otherwise the "eval measures the default
@@ -483,3 +511,122 @@ prefix. Consequence: the eval **cannot reproduce wrong-namespace tool
 selection**, so a passing eval does **not** prove the model picks the right
 namespace in production. Treat eval results as covering argument choice and
 call-count discipline only; namespace selection is unverified by the harness.
+
+## Why the colour and area rules exist
+
+Added 2026-12-17 after HA 2026.12.2 raised `InvalidSlotInfo: Received invalid
+slot info for HassLightSet` on an ordinary "warm white" utterance. All statements
+below were measured against HA core source and live probes on this deployment.
+
+### The colour slot is validated before any entity matching
+
+`light__HassLightSet`'s `color` slot is validated by
+`homeassistant/util/color.py::color_name_to_rgb`. It strips **spaces** (not
+underscores or hyphens), lowercases, and looks the result up in the CSS3 `COLORS`
+table. An unknown name raises `ValueError("Unknown color")`, which probatio marks
+`Invalid`, which surfaces as `InvalidSlotInfo` in `helpers/intent.py` — **before
+any entity matching happens**. The command never reaches a light; the turn fails
+outright.
+
+| `color` value | Result |
+|---|---|
+| `white`, `red`, `dark seagreen`, `navyblue` | accepted |
+| `warm white`, `warm_white`, `warmwhite`, `soft white`, `daylight`, `rebeccapurple` | `InvalidSlotInfo` |
+
+Because spaces are stripped, `"dark seagreen"` resolves; `"warmwhite"` does not,
+because no such entry exists — there is **no warm-white colour name at all**.
+
+### Warm white is a temperature, not a colour
+
+Warm white is the `temperature` slot, in kelvin, sent as the `color_temp_kelvin`
+service field: `temperature: 2700` passes slot validation, and the Master Bedroom
+lights support 2000–6535 K. `color` and `temperature` sit in the same **mutually
+exclusive** service group, so sending both is rejected by the service call. Hence
+the rule: one or the other, never both.
+
+### `name` + `area` is a logical AND, with no area fallback
+
+The intent filters by `name` first and then intersects with `area`; it does
+**not** fall back to the area when the name matches. `name: "Master Bedroom
+Lights"` is an alias of a single lamp (`light.master_bedroom`), while the area
+`Master Bedroom` contains 4 lights. Measured: the command carrying both changed
+**1 of 4**, while the identical command without `name` changed **all 4**. HA's
+own tool description already says "when controlling an area, prefer passing just
+area name and domain" — the prompt now enforces it.
+
+The narrowing is triggered by **lexical** matching between the utterance and a
+device name, so it only shows up when the room phrase looks like the alias: "turn
+off the lights in the loft" does not trip it, "turn off the master bedroom lights"
+does. Measured on the patched schema, `fixtures/eval_ha_colors.py` case 3:
+
+| Prompt in the request | Emitted arguments | Run |
+|---|---|---|
+| default fixture prompt, no instruction block | `{"area":"Master Bedroom","domain":["light"],"name":"Master Bedroom Lights"}` | 3/3 |
+| same, with the instruction block | `{"area":"Master Bedroom","domain":["light"]}` | 3/3 |
+
+Adding `name`/`area` slot descriptions that spell out the AND ("sending both
+controls one device only") is not sufficient on its own: without the instruction
+block the model still emits `name`, and it will even invent `Master Bedroom
+Lights` for a directory that has no such entity. The room-wide rule has to be in
+the request, which is why the deployment gap (see the roadmap backlog) matters.
+
+### `brightness` is a percentage, not 0–255
+
+At the intent layer `brightness` is an integer 0–100 percent, sent as
+`brightness_pct` (`brightness: 1` → raw 3/255). The service-level 0–255 scale
+does **not** apply here. Unknown extra arguments (`brightness_pct`,
+`color_temp_kelvin`, `color_name`) are accepted and **silently ignored** — they
+are not remapped onto the real slots, so passing them produces a call that looks
+plausible and does nothing.
+
+### The enum is a hint on this build, not a hard constraint (measured)
+
+The intent behind constraining `color` to an `enum` was that llama.cpp compiles
+JSON-schema `enum` into GBNF, so an invalid string becomes syntactically
+impossible to emit. **That is not true on this deployment, and the eval proves
+it.** This build (`b1-9c003a9`) renders tools through the model's Jinja template
+as `<function=…><parameter=…>` XML and parses the reply with a PEG parser;
+`common/chat.cpp` refuses any grammar whenever tools are present ("Cannot specify
+grammar with tools"). With the 12-name enum in place and no other schema change,
+the model still emitted an enum-external value:
+
+```json
+{"name": "HassLightSet", "arguments": {"area": "Master Bedroom", "color": "warm white", "name": "Master Bedroom Lights"}}
+```
+
+3/3 runs on the default fixture. The enum therefore only **nudges** (the schema
+text is in the rendered prompt); it does not fence the decoder. Consequences:
+
+- the enum stays (it narrows the prompt and works on builds that do build a tool
+  grammar), but the property description plus the `LIGHT COLOUR AND BRIGHTNESS`
+  rule are the actual guards;
+- the same shape, once `name`/`area`/`color` descriptions were added, returns
+  `temperature: 2700` 3/3 — which is prompt-shape luck, not enforcement. Re-measure
+  before trusting either outcome;
+- even the rules are probabilistic, so a deterministic guard (`InvalidSlotInfo`
+  interception / slot sanitising, or the relay) has to live outside the prompt;
+- do not describe the enum as "impossible to violate" without re-measuring it on
+  the running build.
+
+### Naming: `light__HassLightSet`, not `intent__HassLightSet`
+
+The tool is `light__HassLightSet`. The prefix is the **owning integration**
+(`light`); only generic intents carry `intent__` (e.g. `intent__HassTurnOn`).
+There is no `intent__HassLightSet`, and the fixture's short alias `HassLightSet`
+is the same tool. Do not "fix" the naming in either direction.
+
+### Prefix sensitivity of the default-prompt score
+
+While measuring this patch, the default-prompt eval moved **7/8 → 6/8 → 8/8**
+across three schema layouts. The 6/8 was the `Lock the front door` case emitting
+`HassTurnOff`; the final layout returned the lock case to `HassTurnOn` and also
+fixed the loft area case. None of these swings came from semantics. A **semantic
+no-op** (swapping two tool entries in the fixture, identical schema, identical
+behaviour) reproduces the 6/8 flip, and so does changing only the `HassLightSet`
+description. At `temperature: 0.0` the output is deterministic **for a given byte
+layout** of the tools block, so both the lock case and the loft case sit on
+knife-edges that any edit to that block can cross. Read the fixture score as "a
+score for this exact fixture", not as a stable property of the model. The
+instruction block is what makes the lock clause and room-wide targeting robust;
+the schema layout is not.
+
