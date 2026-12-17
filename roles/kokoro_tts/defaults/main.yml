@@ -11,6 +11,9 @@ kokoro_image_digest: "sha256:e8f1d0822d38b657299cc2fa401e2c9e72f566899b4d9580f64
 # Deployed value is warm2 (model cache + list handling). It was made with
 # `docker commit`, not by this role, so this variable records the running image
 # rather than what a role build produces. Historical value: "warm".
+# Note: a role build with kokoro_rebuild_image=true would rebuild this tag and
+# destroy the committed artifact. Build `repro-1` with ha-voice-kokoro/build.sh
+# instead, or override kokoro_image_warm for rebuilds.
 # See ha-voice-kokoro/BUILD.md.
 kokoro_image_warm: "wyoming-kokoro-torch:warm2"
 
