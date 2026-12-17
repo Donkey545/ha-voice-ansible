@@ -2,8 +2,17 @@
 # Upstream TTS image plus the local per-process model-cache patch.
 kokoro_image_ref: "debackerl/wyoming-kokoro-torch:v3.2.0-cpu"
 
+# Manifest digest of kokoro_image_ref, so the base cannot drift. Resolve it with
+#   docker image inspect <kokoro_image_ref> --format '{{index .RepoDigests 0}}'
+# and update it together with kokoro_image_ref.
+kokoro_image_digest: "sha256:e8f1d0822d38b657299cc2fa401e2c9e72f566899b4d9580f64fe9101acd680e"
+
 # The patched image built by this role and run by Home Assistant.
-kokoro_image_warm: "wyoming-kokoro-torch:warm"
+# Deployed value is warm2 (model cache + list handling). It was made with
+# `docker commit`, not by this role, so this variable records the running image
+# rather than what a role build produces. Historical value: "warm".
+# See ha-voice-kokoro/BUILD.md.
+kokoro_image_warm: "wyoming-kokoro-torch:warm2"
 
 # Host directory with kokoro-v1_0.pth, config.json and voices.
 kokoro_models_dir: "{{ ha_voice_models_dir | default('/home/dlopriore/models') }}"
@@ -15,7 +24,12 @@ kokoro_build_dir: /opt/ha-voice-kokoro
 kokoro_container_name: wyoming-kokoro-torch
 kokoro_host_port: 10500
 kokoro_container_port: 10210
-kokoro_voice: af_sky
+# Voice used only when a request does not name one; Home Assistant sends the
+# voice per request and overrides this. Deployed value is bm_george (the live
+# container's flag). Historical value: af_sky, which is also what the warm2
+# image's stored Cmd still says because it was docker-committed from an older
+# container. sync with the run command, not with the image metadata.
+kokoro_voice: bm_george
 
 # Rebuild the image on every run. Off by default so the role is idempotent;
 # set to true after changing files/handler.py.

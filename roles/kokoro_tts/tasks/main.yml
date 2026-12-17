@@ -68,6 +68,7 @@
       path: "{{ kokoro_build_dir }}"
       args:
         KOKORO_REF: "{{ kokoro_image_ref.split(':') | last }}"
+        KOKORO_DIGEST: "{{ kokoro_image_digest }}"
     state: present
 
 - name: Run the patched Kokoro TTS container
