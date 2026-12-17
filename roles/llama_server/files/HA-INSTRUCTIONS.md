@@ -8,11 +8,12 @@ Paste the block below verbatim. It is not cosmetic. Before the tool-schema patch
 (2026-12-17) the default prompt scored **7/8** on `fixtures/eval_ha.py` — the miss
 was the area-targeting case that produced the original 8-call tool loop — and
 **8/8** with this block. The patched schema now scores **8/8 even on the default
-prompt**, but that does not retire the block: the room-wide alias case (a command
-worded exactly like an area's device name, e.g. "turn off the master bedroom
-lights" where one lamp is aliased `Master Bedroom Lights`) still narrows to one
-lamp **3/3** without it and targets the whole area **3/3** with it. See
-"Why the colour and area rules exist" below.
+prompt**. The fixture's room-wide alias case (a command worded exactly like an
+area's device name, e.g. "turn off the master bedroom lights") emits `name` 3/3
+without the block and only `area` 3/3 with it, but that is a property of the
+fixture's directory, not of HA: in production "Master Bedroom Lights" is the
+room's group, so a name-qualified command already covers the room. See
+"Why the colour and brightness rules exist" below.
 
 ## The prompt
 
@@ -46,8 +47,6 @@ LIGHT COLOUR AND BRIGHTNESS
   cyan, blue, purple, pink, white, ivory, gold, silver.
 - Send temperature or color, never both in the same call.
 - brightness is a percentage from 0 to 100, not 0 to 255.
-- To control a whole room, send only area and domain. Omit name.
-  Sending name restricts the command to the single matching device.
 
 TIMERS
 - Timers are not devices. Never look for a timer in the device directory, and never
@@ -454,10 +453,14 @@ All figures measured on this host against the served 2B model
   patch, stable across consecutive runs).
 - `fixtures/eval_ha_colors.py` (4 colour / room-wide cases) on
   `fixtures/ha_prompt_colors.json` (patched schema + this block + a four-light
-  Master Bedroom area): **4/4**, 3 consecutive runs, deterministic.
+  Master Bedroom area): **4/4**, 3 consecutive runs, deterministic — measured
+  with the omit-name rule still in the block. That rule has since been removed as
+  disproved (see below), so this figure describes an older block and must be
+  re-measured before it is quoted.
 - `fixtures/eval_ha_colors.py` on the bare `fixtures/ha_prompt.json` (patched
   schema, no instruction block, no Master Bedroom entities): **3/4** — the
-  room-wide case fails and emits `name` 3/3. The rule has to be in the request.
+  room-wide case emits `name` 3/3. This is a fixture-directory artefact, not a
+  production defect.
 
 Generalization probes — utterances not present in the fixture — **7/7**:
 
@@ -483,9 +486,12 @@ include the instruction block above. Therefore:
 
 - Running `eval_ha.py` unmodified measures the *default* configuration: **8/8**
   since the schema patch (**7/8** before it).
-- The fixture's 8/8 does **not** cover the room-wide alias case: that needs the
-  instruction block, and it is measured separately in
-  `fixtures/eval_ha_colors.py` (3/4 bare, 4/4 with the block).
+- The fixture's 8/8 does **not** cover the room-wide alias case, which is
+  measured separately in `fixtures/eval_ha_colors.py` (3/4 bare). The 4/4 that
+  fixture previously reached with the block came from the omit-name rule, now
+  removed as disproved (see "Why the colour and brightness rules exist"); the
+  block no longer carries a room-wide targeting rule, so those 4/4 figures must
+  be re-measured before they are quoted again.
 - A passing eval on the fixture alone is **not** evidence that production is
   healthy; production quality depends on this block actually being present in
   Home Assistant's LLM instructions field, which today it is not (see the
@@ -512,7 +518,7 @@ selection**, so a passing eval does **not** prove the model picks the right
 namespace in production. Treat eval results as covering argument choice and
 call-count discipline only; namespace selection is unverified by the harness.
 
-## Why the colour and area rules exist
+## Why the colour and brightness rules exist
 
 Added 2026-12-17 after HA 2026.12.2 raised `InvalidSlotInfo: Received invalid
 slot info for HassLightSet` on an ordinary "warm white" utterance. All statements
@@ -544,31 +550,28 @@ lights support 2000–6535 K. `color` and `temperature` sit in the same **mutual
 exclusive** service group, so sending both is rejected by the service call. Hence
 the rule: one or the other, never both.
 
-### `name` + `area` is a logical AND, with no area fallback
+### `name` + `area` on a group covers the whole room (an earlier suspicion was disproved)
 
-The intent filters by `name` first and then intersects with `area`; it does
-**not** fall back to the area when the name matches. `name: "Master Bedroom
-Lights"` is an alias of a single lamp (`light.master_bedroom`), while the area
-`Master Bedroom` contains 4 lights. Measured: the command carrying both changed
-**1 of 4**, while the identical command without `name` changed **all 4**. HA's
-own tool description already says "when controlling an area, prefer passing just
-area name and domain" — the prompt now enforces it.
+`light.master_bedroom` is a light **group**, not a lamp. Measured 2026-12-17 by
+HA template render:
 
-The narrowing is triggered by **lexical** matching between the utterance and a
-device name, so it only shows up when the room phrase looks like the alias: "turn
-off the lights in the loft" does not trip it, "turn off the master bedroom lights"
-does. Measured on the patched schema, `fixtures/eval_ha_colors.py` case 3:
+```
+state_attr('light.master_bedroom','entity_id')
+-> ['light.bedroom_lamp','light.bedroom_lamp_2','light.master_bedroom_floor_lamp']
+```
 
-| Prompt in the request | Emitted arguments | Run |
-|---|---|---|
-| default fixture prompt, no instruction block | `{"area":"Master Bedroom","domain":["light"],"name":"Master Bedroom Lights"}` | 3/3 |
-| same, with the instruction block | `{"area":"Master Bedroom","domain":["light"]}` | 3/3 |
+So the alias "Master Bedroom Lights" resolves to that group, and
+`{"name": "Master Bedroom Lights", "area": "Master Bedroom", "domain": ["light"]}`
+still covers the room. Measured afterwards: all four Master Bedroom lights read
+identically — `state=on`, `rgb=(255,43,0)`, `brightness=128`.
 
-Adding `name`/`area` slot descriptions that spell out the AND ("sending both
-controls one device only") is not sufficient on its own: without the instruction
-block the model still emits `name`, and it will even invent `Master Bedroom
-Lights` for a directory that has no such entity. The room-wide rule has to be in
-the request, which is why the deployment gap (see the roadmap backlog) matters.
+An earlier suspicion — that `name` and `area` are an AND that narrows a command to
+"one device only", so `name` must be omitted for a whole room — read the one
+matching entity as a single lamp and is **disproved** by this measurement. A name
+that resolves to a group is a valid, efficient room-wide target. Do **not** re-add
+an omit-name rule to the prompt on the strength of a fixture directory: the
+`fixtures/eval_ha_colors.py` directory lists "Master Bedroom Lights" as a separate
+light beside three others, which is not how production represents the room.
 
 ### `brightness` is a percentage, not 0–255
 
@@ -627,6 +630,7 @@ description. At `temperature: 0.0` the output is deterministic **for a given byt
 layout** of the tools block, so both the lock case and the loft case sit on
 knife-edges that any edit to that block can cross. Read the fixture score as "a
 score for this exact fixture", not as a stable property of the model. The
-instruction block is what makes the lock clause and room-wide targeting robust;
-the schema layout is not.
+instruction block is what makes the lock clause robust; room-wide targeting needs
+no rule, because the room's group is a valid name target. The schema layout does
+not decide either.
 
