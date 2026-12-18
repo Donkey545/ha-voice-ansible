@@ -8,7 +8,8 @@ measurements and patches:
 | Role | Source repo | What it provisions |
 |---|---|---|
 | `llama_server` | `ha-voice-llama-server` | llama.cpp built for `znver3` + Vulkan, systemd unit on `:8090` |
-| `kokoro_tts` | `ha-voice-kokoro` | Patched Kokoro TTS Wyoming container on `:10500`, models in `~/models` |
+| `tts_phonon` | upstream `ptts-openai-server` (Gradium Phonon 31M) | Digest-pinned Phonon TTS Wyoming container on `:10500`, model cache in the `tts-phonon-cache` volume; removes the retired `wyoming-kokoro-torch` container |
+| `kokoro_tts` (legacy, no longer in `site.yml`) | `ha-voice-kokoro` | Patched Kokoro TTS Wyoming container on `:10500`, models in `~/models` (kept for rollback) |
 | `wyoming_stt` | `ha-voice-wyoming-stt` | Parakeet TDT ONNX ASR container on `:10300`, weights in `~/parak` |
 | `rocm_gfx90c` | `ha-voice-rocm-gfx90c` | **Opt-in** `amdgpu.noretry=1` and optional TheRock gfx90c userspace |
 
@@ -45,8 +46,9 @@ On the target host:
   (see below). This **must** be the MTP build — the plain
   `Qwen3.5-2B-Q4_K_M.gguf` has no MTP head and cannot use the enabled
   speculative decoding.
-- Model caches for TTS/STT: `~/models` (Kokoro) and `~/parak` (Parakeet) are
-  preserved and used if present.
+- Model caches for TTS/STT: the `tts-phonon-cache` Docker volume (Phonon,
+  downloaded on first start), `~/models` (Kokoro, rollback) and `~/parak`
+  (Parakeet) are preserved and used if present.
 
 Copy the inventory and edit the host:
 
@@ -78,7 +80,7 @@ Run one component by tag:
 
 ```bash
 ansible-playbook -i inventory.ini site.yml --tags llama
-ansible-playbook -i inventory.ini site.yml --tags kokoro
+ansible-playbook -i inventory.ini site.yml --tags phonon   # also matches tag `tts`
 ansible-playbook -i inventory.ini site.yml --tags stt
 ansible-playbook -i inventory.ini site.yml --tags rocm   # still requires rocm_enable
 ```
@@ -198,11 +200,23 @@ wrong numerical results. The staged `verify-gpu.sh` refuses to run with it set.
 - **llama-server:** `systemctl disable --now llama-server`. The unit lives at
   `/etc/systemd/system/llama-server.service`; remove it and
   `systemctl daemon-reload` to fully revert. Re-run `--tags llama` to restore.
-- **Kokoro TTS:** the patch lives only in the `wyoming-kokoro-torch:warm`
-  image. Stopping or removing the container and starting the upstream tag
-  (`debackerl/wyoming-kokoro-torch:v3.2.0-cpu`) silently restores the slow
-  ~1.9 s per-connection model load. Symlink/copy the build context from
-  `/opt/ha-voice-kokoro` before deleting it.
+- **Phonon TTS -> Kokoro rollback:** the `wyoming-kokoro-torch:warm2` image
+  and `/home/dlopriore/models` are left in place. Stop/remove `tts-phonon` and
+  start the old container (or `ansible-playbook -i inventory.ini site.yml
+  --tags kokoro` if the legacy role is restored):
+
+  ```bash
+  docker rm -f tts-phonon
+  docker run -d --name wyoming-kokoro-torch --restart unless-stopped \
+    -p 0.0.0.0:10500:10210 -v /home/dlopriore/models:/models \
+    wyoming-kokoro-torch:warm2 /usr/local/bin/wyoming-kokoro-torch --debug \
+    --streaming --uri tcp://0.0.0.0:10210 --voice bm_george --data-dir /models
+  ```
+
+  The `tts-phonon-cache` volume can be kept or removed afterwards.
+  Separately, the Kokoro patch lives only in `wyoming-kokoro-torch:warm*`;
+  starting the upstream tag (`debackerl/wyoming-kokoro-torch:v3.2.0-cpu`) would
+  silently restore the slow ~1.9 s per-connection model load.
 - **Wyoming STT:** `docker rm -f wyoming-onnx-asr`. Weights in `~/parak` are
   not in the image; back that directory up separately.
 - **ROCm:** restore `/etc/default/grub.bak` over `/etc/default/grub`, run
@@ -219,10 +233,11 @@ wrong numerical results. The staged `verify-gpu.sh` refuses to run with it set.
 ansible.cfg                  inventory path, yaml callback, auto_silent python
 requirements.yml             community.docker
 inventory.example.ini        single-host example
-site.yml                     one play, four tagged roles
+site.yml                     one play, tagged roles (llama, tts, stt, rocm)
 group_vars/all.yml           shared user/home/model paths
 roles/llama_server/          llama.cpp build, assertions, systemd unit
-roles/kokoro_tts/            patched Kokoro container + handler.py + Dockerfile
+roles/tts_phonon/            Gradium Phonon 31M container (digest-pinned) + cache volume
+roles/kokoro_tts/            legacy patched Kokoro role (not in site.yml; rollback only)
 roles/wyoming_stt/            Parakeet container + reference compose.yaml
 roles/rocm_gfx90c/           opt-in noretry/TheRock + REBOOT REQUIRED handler
 ```

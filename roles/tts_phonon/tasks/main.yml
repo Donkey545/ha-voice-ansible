@@ -1,0 +1,70 @@
+---
+# Gradium Phonon 31M TTS as a Wyoming server (ptts-openai-server).
+#
+# Replaces the Kokoro container on the same published port (10500), so the
+# Home Assistant Wyoming integration address does not change. The old
+# wyoming-kokoro-torch container is removed; its image and /home/dlopriore/models
+# stay in place for rollback.
+
+- name: Install Docker and its Ansible Python bindings
+  ansible.builtin.apt:
+    name: "{{ tts_phonon_docker_packages }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Ensure the Docker service is enabled and running
+  ansible.builtin.systemd_service:
+    name: docker
+    enabled: true
+    state: started
+
+- name: Remove the retired Kokoro container
+  community.docker.docker_container:
+    name: "{{ tts_phonon_legacy_container_name }}"
+    state: absent
+
+- name: Ensure the Phonon model cache volume exists
+  community.docker.docker_volume:
+    name: "{{ tts_phonon_cache_volume }}"
+    state: present
+
+- name: Pull the Phonon TTS image
+  community.docker.docker_image:
+    name: "{{ tts_phonon_image }}"
+    source: pull
+    state: present
+
+- name: Run the Phonon TTS container
+  community.docker.docker_container:
+    name: "{{ tts_phonon_container_name }}"
+    image: "{{ tts_phonon_image }}"
+    state: started
+    detach: true
+    restart_policy: unless-stopped
+    published_ports:
+      - "{{ tts_phonon_host_port }}:{{ tts_phonon_container_port }}"
+    volumes:
+      - "{{ tts_phonon_cache_volume }}:{{ tts_phonon_cache_path }}"
+    env:
+      HF_HOME: "{{ tts_phonon_cache_path }}"
+      PTTS_WYOMING_ADDR: "0.0.0.0:{{ tts_phonon_container_port }}"
+      PTTS_LANG: "{{ tts_phonon_lang }}"
+      PTTS_QUANT: "{{ tts_phonon_quant }}"
+      PTTS_VOICE: "{{ tts_phonon_voice }}"
+    read_only: true
+    tmpfs:
+      - "/tmp:size=64m"
+    cap_drop:
+      - ALL
+    security_opts:
+      - "no-new-privileges:true"
+    memory: "{{ tts_phonon_memory }}"
+
+- name: Wait for the Phonon Wyoming port to accept connections
+  ansible.builtin.wait_for:
+    host: 127.0.0.1
+    port: "{{ tts_phonon_host_port }}"
+    delay: 2
+    timeout: 120
+    state: started

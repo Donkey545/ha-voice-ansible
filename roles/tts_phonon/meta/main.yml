@@ -1,0 +1,15 @@
+---
+galaxy_info:
+  role_name: tts_phonon
+  author: dlopriore
+  description: >-
+    Gradium Phonon 31M TTS container (ptts-openai-server) serving Wyoming on
+    port 10500 for Home Assistant Assist.
+  license: MIT
+  min_ansible_version: "2.16"
+  platforms:
+    - name: Ubuntu
+      versions:
+        - noble
+
+dependencies: []

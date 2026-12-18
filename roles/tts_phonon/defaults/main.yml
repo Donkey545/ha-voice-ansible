@@ -1,0 +1,36 @@
+---
+# Gradium Phonon 31M TTS as a Wyoming server (ptts-openai-server).
+#
+# Upstream publishes only :latest, so the image is pinned by digest. Update
+# both together after verifying a new build releases:
+#   docker image inspect ghcr.io/gradium-ai/ptts-openai-server:latest \
+#     --format '{{index .RepoDigests 0}}'
+tts_phonon_image: "ghcr.io/gradium-ai/ptts-openai-server@sha256:597da33b8f87cdef86009631acc31cb3eb296e923299c626832868fcbea8ae9d"
+
+tts_phonon_container_name: tts-phonon
+tts_phonon_host_port: 10500
+tts_phonon_container_port: 10200
+
+# Fallback voice only; Home Assistant sends the chosen voice per request.
+# British male alternatives: Toby, Alfie, Hugh, Edwin, Spencer, Teddy.
+tts_phonon_voice: Reuben
+tts_phonon_lang: en
+tts_phonon_quant: q8
+
+# The image caches the 63 MB checkpoint and the 42 English catalog voices
+# (~73 MB total) under HF_HOME=/home/phonon/.cache/huggingface. Named volume so
+# the download survives container replacement and works offline afterwards.
+tts_phonon_cache_volume: tts-phonon-cache
+tts_phonon_cache_path: /home/phonon/.cache/huggingface
+
+# Container memory limit; measured RSS is ~170 MiB, 1g leaves generous headroom.
+tts_phonon_memory: 1g
+
+# The retired Kokoro container. Its image (wyoming-kokoro-torch:warm2) and
+# /home/dlopriore/models are kept on disk for rollback.
+tts_phonon_legacy_container_name: wyoming-kokoro-torch
+
+tts_phonon_docker_packages:
+  - docker.io
+  - python3-docker
+  - python3-requests

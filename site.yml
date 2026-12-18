@@ -8,8 +8,8 @@
     - role: llama_server
       tags: [llama]
 
-    - role: kokoro_tts
-      tags: [kokoro]
+    - role: tts_phonon
+      tags: [tts, phonon]
 
     - role: wyoming_stt
       tags: [stt]
