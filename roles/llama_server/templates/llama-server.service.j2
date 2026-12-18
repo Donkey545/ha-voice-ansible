@@ -24,6 +24,7 @@ ExecStart={{ llama_build_dir }}/bin/llama-server \
   -md {{ llama_models_dir }}/{{ llama_model_file }} \
   --spec-draft-n-max {{ llama_spec_draft_n_max }} \
 {% if not llama_spec_draft_backend_sampling | bool %}  --no-spec-draft-backend-sampling \
+{% else %}  --spec-draft-backend-sampling \
 {% endif %}{% endif %}  -t {{ llama_threads }} -ngl {{ llama_ngl }}
 Restart=on-failure
 RestartSec=3

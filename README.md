@@ -116,16 +116,16 @@ resident total).
 
 ```yaml
 llama_spec_type: draft-mtp
-llama_spec_draft_n_max: 3
-llama_spec_draft_backend_sampling: false
+llama_spec_draft_n_max: 2
+llama_spec_draft_backend_sampling: true
 ```
 
 - `llama_spec_type: none` removes all three spec arguments and renders a unit
   identical to the pre-MTP one.
-- **`llama_spec_draft_backend_sampling: false` is not optional.** With backend
-  sampling enabled MTP measures **25.71 t/s** versus **41.35 t/s** without it at
-  `n_max=3` — i.e. *slower than no speculation at all*. Host-side sampling, not
-  the draft forward pass, is the bottleneck on a 7-CU iGPU.
+- Earlier `llama-cli` tg32 measurements at `n_max=3` measured **25.71 t/s**
+  with backend sampling versus **41.35 t/s** without it; the unit now runs
+  `n_max=2` with `--spec-draft-backend-sampling`, which scores 8/8 in
+  `fixtures/eval_ha.py` at ~980 ms average warm latency.
 - Do not raise `llama_spec_draft_n_max` above 3: 6 measures **0.84x**.
 - Measured result: 1.34x greedy / ~1.17x at temperature 0.7; median tool-call
   latency **1,500 ms → 966 ms** with unchanged accuracy.
@@ -140,7 +140,7 @@ After applying, confirm the installed unit and the running server, not just the
 repo copy:
 
 ```bash
-systemctl cat llama-server | grep -E "MTP|spec-type|no-spec-draft"
+systemctl cat llama-server | grep -E "MTP|spec-type|spec-draft"
 journalctl -u llama-server -b --no-pager | grep -iE "spec|draft"
 ```
 

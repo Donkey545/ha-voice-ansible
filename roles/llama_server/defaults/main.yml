@@ -14,13 +14,12 @@ llama_model_file: Qwen3.5-2B-MTP-Q4_K_M.gguf
 # (`-md` points at the same GGUF), so the weight pages are shared.
 # `llama_spec_type: none` disables the block entirely and renders a unit
 # identical to the pre-MTP one.
-# NOTE: llama_spec_draft_backend_sampling must stay false. With backend
-# sampling enabled, MTP measures ~17% SLOWER than no speculation (25.71 vs
-# 41.35 t/s at n_max=3) because host-side sampling is the bottleneck on a
-# 7-CU iGPU. See ha-voice-llama-server/docs/MTP.md.
+# Deployed MTP config: n_max=2 with backend sampling enabled. Earlier
+# llama-cli tg32 measurements at n_max=3 without backend sampling measured
+# 41.35 vs 25.71 t/s with it enabled; see ha-voice-llama-server/docs/MTP.md.
 llama_spec_type: draft-mtp
-llama_spec_draft_n_max: 3
-llama_spec_draft_backend_sampling: false
+llama_spec_draft_n_max: 2
+llama_spec_draft_backend_sampling: true
 llama_user: llama
 llama_group: llama
 llama_render_group: render
