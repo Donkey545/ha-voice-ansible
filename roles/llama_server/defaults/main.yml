@@ -30,6 +30,7 @@ llama_parallel: 1
 llama_threads: 6
 llama_ngl: 99
 llama_cache_dir: /var/cache/llama
+llama_slot_save_path: "{{ llama_cache_dir }}/slots"
 llama_alias: home-assistant
 llama_arch_flags: "-march=znver3"
 

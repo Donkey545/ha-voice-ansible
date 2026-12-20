@@ -18,6 +18,7 @@ ExecStart={{ llama_build_dir }}/bin/llama-server \
   --alias {{ llama_alias }} \
   --host {{ llama_host }} --port {{ llama_port }} \
   --ctx-size {{ llama_ctx_size }} --parallel {{ llama_parallel }} \
+  --slot-save-path {{ llama_slot_save_path }} \
   -fa on -ctk q8_0 -ctv q8_0 \
   --jinja --metrics --reasoning off \
 {% if llama_spec_type is defined and llama_spec_type != 'none' %}  --spec-type {{ llama_spec_type }} \

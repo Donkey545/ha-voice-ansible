@@ -151,6 +151,20 @@ curl -fsS http://127.0.0.1:8090/health
 curl -fsS http://127.0.0.1:8090/v1/models
 ```
 
+### Base-prefill slot save path
+
+The unit passes `--slot-save-path {{ llama_slot_save_path }}` (default
+`/var/cache/llama/slots`; override `llama_slot_save_path` in defaults/group
+vars). The role creates `/var/cache/llama` (`0755`) and the slot directory
+(`0750`) owned by `llama:llama` before installing the unit, because
+llama-server throws at startup if the slot directory is missing and
+`ProtectSystem=strict` makes the rest of the filesystem read-only. A saved slot
+for the ~10k-token Home Assistant prefix is ~168 MiB. Save it after warming one
+real HA query (`ha-voice-prefill/scripts/save_base_slot.sh ha-base.slot`); it
+skips the prefill on the next restore but not the ~35 s model weight load.
+Re-save after any prompt/tools/model/KV/MTP change; stale slots fail safe to
+full prefill.
+
 ---
 
 ## ROCm (`gfx90c`): opt-in and reboot-gated

@@ -155,6 +155,19 @@
 # Service
 # ---------------------------------------------------------------------------
 
+- name: Ensure the llama cache and slot save directories exist
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ llama_user }}"
+    group: "{{ llama_group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - path: "{{ llama_cache_dir }}"
+      mode: "0755"
+    - path: "{{ llama_slot_save_path }}"
+      mode: "0750"
+
 - name: Install the llama-server systemd unit
   ansible.builtin.template:
     src: llama-server.service.j2
