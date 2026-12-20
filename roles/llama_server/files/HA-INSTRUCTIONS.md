@@ -40,11 +40,12 @@ TOOL USE RULES
   static context. Only use it when the answer depends on current state.
 
 LIGHT COLOUR AND BRIGHTNESS
-- For warm white, soft white or cool white, use temperature in kelvin:
-  warm white 2700, soft white 3000, daylight 5000.
-  There is no "warm white" colour. Never send it as text.
-- Only use color with a plain CSS colour name: red, orange, yellow, green,
-  cyan, blue, purple, pink, white, ivory, gold, silver.
+- For any white or warm shade, use temperature in kelvin, never color:
+  warm / warm light / warm white = 2700, soft white = 3000, cool white / daylight = 5000.
+  "warm", "warm light", "warm white", "soft white", "cool white" and "daylight"
+  are not colour names; sending them as color is rejected.
+- Only use color with a plain colour name: red, orange, yellow, green, cyan,
+  blue, purple, pink, white, ivory, gold, silver. Any other word is rejected.
 - Send temperature or color, never both in the same call.
 - brightness is a percentage from 0 to 100, not 0 to 255.
 
@@ -549,6 +550,18 @@ service field: `temperature: 2700` passes slot validation, and the Master Bedroo
 lights support 2000–6535 K. `color` and `temperature` sit in the same **mutually
 exclusive** service group, so sending both is rejected by the service call. Hence
 the rule: one or the other, never both.
+
+### 2026-12-20: "warm light" produced `color: "warm"`
+
+The original block only mapped "warm white" to a temperature. On 2026-12-20 the
+utterance "warm light" made the 2B model emit `color: "warm"`, which HA rejected
+with `InvalidSlotInfo` (`Unknown color`). The error text told the user to use
+temperature, but the next turn repeated the same call. After adding the
+"warm / warm light / warm white = 2700" wording to the block, **and reloading the
+llama_cpp config entry**, the same utterance produced `temperature: 2700` (the
+light reported `color_temp_kelvin=2702`) and the reply succeeded. Note that the
+reconfigure flow alone did not take effect in the test until the config entry was
+reloaded.
 
 ### `name` + `area` on a group covers the whole room (an earlier suspicion was disproved)
 
